@@ -58,8 +58,31 @@ venvs):
   — restore by hand after a scratch run). `plot_stamps` took the JWST
   S/N form (NaN at sentinel pixels) — HST stamp PNGs change only there on their next
   re-cut.
+- `make_psf` (union, 2026-11-30): the HST skeleton with the JWST pieces behind the seam —
+  the i2d field source (reuses `STAMP_SOURCE`), `PSF_MODEL_ROUTE` ('hst' default: analytic
+  model tier + injection chain + hybrid kernel; 'jwst': inject-STPSF first, analytic-drop-box
+  fallback, model_vs_stars+phase error quadrature), star pooling (`pooled_field`, `--pool`),
+  the model-referenced pedestal beside the HST sky-residual one, and the instrument/gate
+  tables as profile data (`PSF_INSTR`/`PSF_BASE`/`PSF_SATLEVEL`/`PSF_GATE_FWHM_ARCSEC`/
+  `PSF_FWHM_ARCSEC`/`PSF_TRIM_THRESHOLD`, declared in the JWST profile; HST values are the
+  defaults). `--output` is now the full scratch redirect (the JWST fix): trimmed psf.fits +
+  record into the scratch dir (`lens_psf_record_<lens>.json`), injection chain suppressed
+  (the HST repo's `--output` promoted into the real tree and updated lens_psf.json —
+  observed live 2026-11-30 on dinos J0849-0412 f475X, recovered from the release zips).
+  The flux-floor rule is HST's 2026-11-18 one (median of the top 5) for BOTH satellites,
+  superseding the JWST brightest-only rule — the one intended product change (B1938+666
+  F115W keeps 12 stars vs 9; with the old rule patched back the JWST products are
+  byte-identical, verified). `remove_detached_components` and the trim backstop run ONLY
+  on the HST route (NIRCam kernels carry real ring nodes — the 2026-11-28 adjudication in
+  psf_models); `trim_kernel_to_amplitude` takes `backstop=`. `instrument_key` is a union
+  (CHANNEL, then INSTRUME/DETECTOR, FILTER fallback); `select_stars` tolerates both
+  photutils centroid column namings; `compare_kernels` returns the superset dict with the
+  call sites picking their repo's keys. Verified: unit parity vs both repos (25 + 21
+  checks); HST end-to-end byte parity on dinos J0849-0412 f475X (kernel/err maps
+  byte-identical, psf.fits to float32 last bits, record identical); JWST end-to-end byte
+  parity on B1938+666 F115W modulo the floor rule above; pyflakes clean.
 
-Still to do, in order: `make_psf` → `make_psf_inject` → `psf_star_check` (it imports both,
+Still to do, in order: `make_psf_inject` → `psf_star_check` (it imports both,
 so it merges LAST of the PSF stack despite being the smallest) → satellite import rewrites
 (Sam's call: FULL rewrite, no shims) → publish → satellite releases (JWST software v1.0.0
 minted as the split architecture; HST a post-split feature release). Done 2026-11-30

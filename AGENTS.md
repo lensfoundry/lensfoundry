@@ -81,8 +81,28 @@ venvs):
   checks); HST end-to-end byte parity on dinos J0849-0412 f475X (kernel/err maps
   byte-identical, psf.fits to float32 last bits, record identical); JWST end-to-end byte
   parity on B1938+666 F115W modulo the floor rule above; pyflakes clean.
+- `make_psf_inject` (union, 2026-11-30): the injection framework shared — the GRID x GRID
+  sub-pixel-phase grid + `MIN_PHASE_STARS` passes, the crop machinery, the kernel
+  post-processing and the records. Frame staging + model renderer per
+  `profile.PSF_MODEL_ROUTE`: 'hst' (data/drizzle_files staging, the focus-diverse/
+  MAST-DB/STDPSF renderers, AstroDrizzle re-drizzle, promotion into the canonical
+  psf_kernel.fits / psf.fits with the analytic model moved aside to *_analytic, and the
+  analytic drop-box fallback) | 'jwst' (cal-frame staging through Image3Pipeline with
+  tweakreg re-run or the recorded LW offsets, the STPSF renderer, the resample step;
+  `injected_kernel` returns the kernel to make_psf, no promotion). The heavy imports are
+  lazy (drizzlepac, jwst.pipeline, reduce_nircam) so importing works under both
+  satellites; `effective_psf`/`render_epsf` resolve `STPSF_OVERSAMPLE` at call time, not
+  definition time (an HST-side import would fail otherwise). The union `injected_mosaic`
+  dispatches per route (HST's untied-lattice twins vs JWST's size-required one) for
+  psf_star_check. Paths go through `make_psf._lens_rel`; the HST instrument tables are
+  read via `make_psf._tables()` (profile overrides apply). Verified: unit parity vs both
+  repos (9 HST + 5 JWST checks — stage_inputs flc+wf3, inject_frame, grid_positions,
+  _is_model_tier, analytic_broadened_fallback / effective_psf, render_epsf,
+  science_grid, dispatch errors); end-to-end byte parity: HST dinos J0849-0412 f475X
+  validation injection (kernel + trimmed + record byte-identical); JWST templates
+  SPT2147-50 F444W injected_kernel (kernel + phase_std + info identical).
 
-Still to do, in order: `make_psf_inject` → `psf_star_check` (it imports both,
+Still to do, in order: `psf_star_check` (it imports both,
 so it merges LAST of the PSF stack despite being the smallest) → satellite import rewrites
 (Sam's call: FULL rewrite, no shims) → publish → satellite releases (JWST software v1.0.0
 minted as the split architecture; HST a post-split feature release). Done 2026-11-30

@@ -32,6 +32,24 @@ venvs):
   where bulk products are untracked, every sci file is ignored while the band dir is
   not; provenance records both `bcfill` and `variant`; `drizzle_pass` falls back to
   `'single'`; `--include-ignored` is now a real flag).
+- `make_stamps` (union): the drizzle source (HST default: passes, variants, weight-map
+  noise with the units calibration, shared-band recentring, instrument corr schema) and
+  the i2d source (JWST: SCI/ERR/WHT read, grid-snapped nested centring, channel corr
+  schema) behind the profile attributes `STAMP_SOURCE` / `CENTER_POLICY` /
+  `CORR_SCHEMA` / `GRID_STEP_ARCSEC` / `NATIVE_SCALE` plus the new `catalogue_coord`
+  profile hook (added to both satellites' profile modules). CLI union: `--lens`/`--filt`
+  now required (both repos had defaults), `--sample` resolves through the merged
+  `resolve_sample`, `--center {auto,catalogue,deflector,peak}` joins
+  `--center-band/--center-self/--center-from` (`--center peak` ≡ `--center-self`;
+  `catalogue` is new for the drizzle source — no peak search; `deflector` is
+  grid_nested-only). Verified: JWST products byte-identical to the repo version on three
+  bands (B1938+666 F115W deflector-snap, COSJ095921+020638 F444W, SPT2147-50 F200W);
+  HST unit parity on every shared function (corr-factor resolution incl. the J0217-0513
+  override, weight_to_sigma_scale incl. its two raise paths, casertano_r incl. the new
+  None tolerance, peak-finding, PSF-error folding). HST end-to-end stamp parity is
+  pending the external disk (the drizzle tree is detached). `plot_stamps` took the JWST
+  S/N form (NaN at sentinel pixels) — HST stamp PNGs change only there on their next
+  re-cut.
 
 Still to do, in order: `make_stamps` (+ `measure_corr_factor`, which imports its
 `find_products`) → the PSF stack (`make_psf`, `psf_models`, `make_psf_inject`,

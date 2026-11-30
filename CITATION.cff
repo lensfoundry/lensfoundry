@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, please credit the repository and Samuel C. Lange
+  (The Chinese University of Hong Kong).
+type: software
+title: "lensfoundry: shared GUI and data tooling for strong-lens imaging reduction"
+abstract: >-
+  The shared core of the lensfoundry-hst and lensfoundry-jwst reduction repos: the GUI
+  tools (contaminant and arc masks, multiple-image positions, primary-band chooser,
+  band overviews), PSF tooling and data utilities for turning archive telescope imaging
+  into ready-to-model strong-lens stamps.
+authors:
+  - family-names: Lange
+    given-names: Samuel C.
+    affiliation: The Chinese University of Hong Kong
+    orcid: "https://orcid.org/0009-0007-0679-818X"
+repository-code: "https://github.com/lensfoundry/lensfoundry"
+url: "https://github.com/lensfoundry/lensfoundry"
+license: MIT
+keywords:
+  - strong gravitational lensing
+  - data reduction
+  - Hubble Space Telescope
+  - James Webb Space Telescope
+version: "1.0.0"
+date-released: 2026-11-30

@@ -4,7 +4,9 @@ The core package of the lensfoundry strong-lens reduction repos, extracted 2026-
 from the two satellites: `lensfoundry-hst` (`lensfoundry-hst`)
 and the JWST repo (`JWST_lenses_data_reduction`, to become
 `lensfoundry-jwst`). **Local and unpublished** (no GitHub remote yet); publication —
-GitHub `lensfoundry/lensfoundry` + Zenodo software DOI, no PyPI — is campaign step 3 in
+GitHub `lensfoundry/lensfoundry` with releases only for now (Sam, 2026-11-30: the Zenodo
+software DOI waits until the RNAAS draft exists, to limit excess early versions; no PyPI
+regardless) — is campaign step 3 in
 the internal release plan (unpublished) (*The 2026-11-29 publication campaign*), and the
 full design/decision record is `internal docs/
 core_split_plan.md` (read it first) and `divergence_inventory.md`

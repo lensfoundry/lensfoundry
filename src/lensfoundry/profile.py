@@ -28,6 +28,7 @@ _REPO_KEYS = {'jwst': 'lens_samples', 'hst': 'mast_target_names'}
 
 _samples_module = None
 _stamp_paths_module = None
+_psf_models_module = None
 _ws_path = None
 
 
@@ -36,7 +37,7 @@ def use(samples_module, ws_path=None):
     module object — 'mast_target_names' / 'lens_samples', or the shorthands 'hst' /
     'jwst') and optionally the repo root (default: the parent of the module's scripts/
     directory)."""
-    global _samples_module, _stamp_paths_module, _ws_path
+    global _samples_module, _stamp_paths_module, _psf_models_module, _ws_path
     name = _REPO_KEYS.get(samples_module, samples_module) if isinstance(samples_module, str) \
         else samples_module
     module = importlib.import_module(name) if isinstance(name, str) else name
@@ -45,6 +46,7 @@ def use(samples_module, ws_path=None):
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     _stamp_paths_module = importlib.import_module('stamp_paths')
+    _psf_models_module = importlib.import_module('psf_models')
     _ws_path = ws_path or os.path.dirname(scripts_dir)
 
 
@@ -76,11 +78,14 @@ def _samples():
 
 def __getattr__(name):
     """Delegate sample-registry attributes (samples, lenses, entry, theta_e, redshifts,
-    resolve_sample, ...) to the satellite's profile module; 'stamp_paths' and 'ws_path'
-    resolve through the same seam."""
+    resolve_sample, ...) to the satellite's profile module; 'stamp_paths', 'psf_models'
+    (the satellite's model-PSF tier) and 'ws_path' resolve through the same seam."""
     if name == 'stamp_paths':
         _samples()
         return _stamp_paths_module
+    if name == 'psf_models':
+        _samples()
+        return _psf_models_module
     if name == 'ws_path':
         _samples()
         return _ws_path

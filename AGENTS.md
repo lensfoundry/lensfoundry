@@ -48,8 +48,14 @@ venvs):
   bands (B1938+666 F115W deflector-snap, COSJ095921+020638 F444W, SPT2147-50 F200W);
   HST unit parity on every shared function (corr-factor resolution incl. the J0217-0513
   override, weight_to_sigma_scale incl. its two raise paths, casertano_r incl. the new
-  None tolerance, peak-finding, PSF-error folding). HST end-to-end stamp parity is
-  pending the external disk (the drizzle tree is detached). `plot_stamps` took the JWST
+  None tolerance, peak-finding, PSF-error folding). HST end-to-end parity verified
+  2026-11-30 (disk reattached): four bands, arrays AND headers identical —
+  J1432+6317 f814W/f606W at 20″ vs the repo products (ACS + WFPC2), and J0008-0004
+  f814W/f606W at 12″ vs a same-input repo scratch run (against J0008's OLD archive
+  stamps the same check shows the expected pre-DRZPASS/old-mosaic differences, not a
+  regression). Core scratch runs under `--output` leave `lens_stamp_qc.json` untouched;
+  the HST repo script still has the old trap (updates the QC JSON even with `--output`
+  — restore by hand after a scratch run). `plot_stamps` took the JWST
   S/N form (NaN at sentinel pixels) — HST stamp PNGs change only there on their next
   re-cut.
 
@@ -60,7 +66,7 @@ minted as the split architecture; HST a post-split feature release). Done 2026-1
 additionally: `make_stamps` and `measure_corr_factor` (union merges; the i2d/drizzle
 source, grid-nested/shared-band centring and instrument/channel corr schemas are profile
 attributes; verification notes in the commit messages — JWST end-to-end byte parity, HST
-unit parity, HST end-to-end pending the detached drizzle disk), and `psf_models` (the
+unit parity, HST end-to-end parity 2026-11-30), and `psf_models` (the
 shared geometry/blur utilities single-homed; the model tier stays per-satellite and is
 reached as `profile.psf_models` — profile.use() binds it next to stamp_paths).
 

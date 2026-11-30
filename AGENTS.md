@@ -51,11 +51,34 @@ venvs):
   S/N form (NaN at sentinel pixels) — HST stamp PNGs change only there on their next
   re-cut.
 
-Still to do, in order: `make_stamps` (+ `measure_corr_factor`, which imports its
-`find_products`) → the PSF stack (`make_psf`, `psf_models`, `make_psf_inject`,
-`psf_star_check`) → satellite import rewrites (Sam's call: FULL rewrite, no shims) →
-publish → satellite releases (JWST software v1.0.0 minted as the split architecture;
-HST a post-split feature release).
+Still to do, in order: `make_psf` → `make_psf_inject` → `psf_star_check` (it imports both,
+so it merges LAST of the PSF stack despite being the smallest) → satellite import rewrites
+(Sam's call: FULL rewrite, no shims) → publish → satellite releases (JWST software v1.0.0
+minted as the split architecture; HST a post-split feature release). Done 2026-11-30
+additionally: `make_stamps` and `measure_corr_factor` (union merges; the i2d/drizzle
+source, grid-nested/shared-band centring and instrument/channel corr schemas are profile
+attributes; verification notes in the commit messages — JWST end-to-end byte parity, HST
+unit parity, HST end-to-end pending the detached drizzle disk), and `psf_models` (the
+shared geometry/blur utilities single-homed; the model tier stays per-satellite and is
+reached as `profile.psf_models` — profile.use() binds it next to stamp_paths).
+
+PSF-stack design state for the next session (read the 2026-11-27 inventory verdicts first):
+- `psf_star_check` is a genuine union, not an extraction: the HST port added the split
+  S/N gates, `--calibrate-scale`, the twin-lattice and centroid guards, the error-map
+  pool outliers, and per-camera+filter keys; the JWST original keys per filter and stores
+  the calibration as `charge_diffusion_sigma` (arcsec, per channel) where the HST one
+  uses `blur_sigma_det_px` + `width_scale` (detector px, per camera+filter). Both
+  calibration JSON schemas are telescope policy — plan a profile attribute
+  (e.g. `PSF_CAL_SCHEMA`) rather than unifying the JSONs. The HST `band()` is the
+  superset (untied-lattice twin placement is a no-op where no tie exists).
+- `make_psf` (Sam, 2026-11-30): star pooling AND donor medians both live in core, the
+  profile picks per band; instrument tables (`_BASE`) become profile data.
+- `make_psf_inject`: HST's is canonical; the JWST one is its declared port with
+  Image3Pipeline/tweakreg staging — core = the injection framework, satellite = frame
+  staging + model renderer.
+- The HST-only PSF scripts (`make_psf_median`, `psf_hybrid_veto`, `make_psf_err_injected`,
+  `psf_model_error`, `psf_model_error_injected`) are NOT in the core scope (Sam's
+  2026-11-30 list) — they stay in the HST repo and will import the core's modules.
 
 ## Conventions (settled — do not reopen)
 

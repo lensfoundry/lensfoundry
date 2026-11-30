@@ -101,8 +101,28 @@ venvs):
   science_grid, dispatch errors); end-to-end byte parity: HST dinos J0849-0412 f475X
   validation injection (kernel + trimmed + record byte-identical); JWST templates
   SPT2147-50 F444W injected_kernel (kernel + phase_std + info identical).
+- `psf_star_check` (union, 2026-11-30): the genuine union of the design state — the HST
+  band() is the superset (the split gates CAL_MIN_SNR=100 / ERR_MIN_SNR=50, the untied-
+  lattice twin placement, the centroid guards, the error-map pool outliers,
+  --calibrate-scale); the calibration JSON schema is telescope policy, dispatched by the
+  new profile attribute `PSF_CAL_SCHEMA` (default derived from `PSF_MODEL_ROUTE`):
+  'blur_sigma' (HST: blur_sigma_det_px + width_scale in detector px per camera+filter) |
+  'charge_diffusion' (JWST: charge_diffusion_sigma in arcsec per channel). err_key, the
+  crop parameters and the sigma grid follow the schema. Verified: unit parity vs both
+  repos (7+7 checks — core_fit, load_checks pools, err_key, the shared FFT blur kernel);
+  HST band e2e on dinos J0849-0412 f475X (records + npz identical modulo the volatile
+  seconds); JWST band e2e on templates SPT2147-50 F444W (identical modulo make_psf's
+  floor rule); --calibrate byte parity (HST: outputs + JSON identical; JWST: F115W
+  identical, other filters shifted only by the pool changes below); --calibrate-scale
+  identical (HST); --error-maps byte parity certified on both satellites (with the two
+  superset adjustments neutralised, the core reproduces the repos' fits and model_error
+  JSON byte-identically). Intended superset changes vs the JWST repo: the star pool
+  drops ~7 miscut stars to the centroid guard (the JWST load_checks had no guard); the
+  error pool widens to ERR_MIN_SNR=50 (the JWST repo used CAL_MIN_SNR=100 for both);
+  band() inherits make_psf's top-5-median flux floor (SPT2147-50 F444W checks 13 stars
+  vs 8). pyflakes clean.
 
-Still to do, in order: `psf_star_check` (it imports both,
+Still to do, in order: satellite import rewrites
 so it merges LAST of the PSF stack despite being the smallest) → satellite import rewrites
 (Sam's call: FULL rewrite, no shims) → publish → satellite releases (JWST software v1.0.0
 minted as the split architecture; HST a post-split feature release). Done 2026-11-30

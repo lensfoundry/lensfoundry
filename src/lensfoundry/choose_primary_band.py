@@ -10,7 +10,7 @@ clicked on it, and it is the band to model first.
     uv run python scripts/choose_primary_band.py                    # every sample
     uv run python scripts/choose_primary_band.py --sample swells [--lens LENS]
 
-Ported from JWST_lenses_data_reduction 2026-11-10. A fixed order cannot do this. The HST order
+Ported from lensfoundry-jwst 2026-11-10. A fixed order cannot do this. The HST order
 (f475X > f814W > f606W > ...) is a sensible default for SLACS and gallery, where the deep red
 band is always the best exposed, but it need not hold per lens elsewhere: swells disks are
 bright and extended in every band, and the arc's S/N depends on the source's colour and on how

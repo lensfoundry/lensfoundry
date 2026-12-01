@@ -9,7 +9,7 @@ profile is the import seam below).
     uv run python scripts/choose_best_band.py --sample swells --unreviewed
     uv run python scripts/choose_best_band.py --lens J0841+3824
 
-Ported from JWST_lenses_data_reduction 2026-11-10. The primary band is the one where the lensed
+Ported from lensfoundry-jwst 2026-11-10. The primary band is the one where the lensed
 images are best defined: the mask GUIs draw it first, positions are clicked on it, and it is the
 band to model first. choose_primary_band.py measures a suggestion (arc S/N discounted for coarse
 resolution), but the measurement is only a guide -- it is biased toward the red bands for bright,

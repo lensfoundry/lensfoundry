@@ -24,7 +24,8 @@ venvs):
   (verbatim), `isophote_model`, `make_band_overview`, `make_masks`, `make_positions`,
   `choose_best_band`, `choose_primary_band`, `make_arc_masks` (seam lines only).
 - Small merges: `mmap_fits_write` (verbatim), `mosaic_groups` (JWST mechanism + the HST
-  tables transitional as `_HST_GROUPS` — they move to the HST profile at the re-point),
+  tables, which moved to the HST profile's `MOSAIC_GROUPS` at the 2026-12-01 re-point —
+  the transitional `_HST_GROUPS` here is gone),
   `detect_arcs` (HST's detector; band tables via the profile hook `ARC_BANDS` =
   (ref, src) — the NIRCam "sign flip" is a band assignment: the source band is the LW
   one, the colour math is unchanged; JWST with no declared hook fails loudly, parity
@@ -124,10 +125,17 @@ venvs):
   band() inherits make_psf's top-5-median flux floor (SPT2147-50 F444W checks 13 stars
   vs 8). pyflakes clean.
 
-Still to do, in order: satellite import rewrites
-so it merges LAST of the PSF stack despite being the smallest) → satellite import rewrites
-(Sam's call: FULL rewrite, no shims) → publish → satellite releases (JWST software v1.0.0
-minted as the split architecture; HST a post-split feature release). Done 2026-11-30
+Still to do, in order: publish the core (GitHub `lensfoundry/lensfoundry`, releases only
+for now — Sam, 2026-11-30: the Zenodo software DOI waits until the RNAAS draft exists, to
+limit excess early versions) → satellite releases (JWST software v1.0.0 minted as the split
+architecture; HST a post-split feature release). **Satellite import rewrites DONE 2026-12-01**
+(Sam's call: FULL rewrite, no shims): both satellites' 19 extracted files left `scripts/`
+and are imported as `lensfoundry.*`; `psf_models` slimmed to each satellite's model tier
+(HST keeps the model-tier renderers, JWST the STPSF renderer); the runners invoke
+`python -m lensfoundry.*` and `cd` to their checkout so the cwd profile autodetect
+resolves; `MOSAIC_GROUPS` moved to the HST profile (the transitional `_HST_GROUPS` here
+is gone); verified from both checkouts (imports, profile resolution, `--help` on every
+entry point and remaining script). HST `abee42d`, JWST `928d3d2`. Done 2026-11-30
 additionally: `make_stamps` and `measure_corr_factor` (union merges; the i2d/drizzle
 source, grid-nested/shared-band centring and instrument/channel corr schemas are profile
 attributes; verification notes in the commit messages — JWST end-to-end byte parity, HST

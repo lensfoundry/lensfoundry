@@ -1,24 +1,20 @@
 # lensfoundry — the shared core (AGENTS.md)
 
 The core package of the lensfoundry strong-lens reduction repos, extracted 2026-11-30
-from the two satellites: `lensfoundry-hst` (`lensfoundry-hst`)
-and the JWST repo (`JWST_lenses_data_reduction`, to become
-`lensfoundry-jwst`). **Local and unpublished** (no GitHub remote yet); publication —
-GitHub `lensfoundry/lensfoundry` with releases only for now (Sam, 2026-11-30: the Zenodo
-software DOI waits until the RNAAS draft exists, to limit excess early versions; no PyPI
-regardless) — is campaign step 3 in
-the internal release plan (unpublished) (*The 2026-11-29 publication campaign*), and the
-full design/decision record is `internal docs/
-core_split_plan.md` (read it first) and `divergence_inventory.md`
-(the per-file merge verdicts).
+from the two satellites: `lensfoundry-hst` and `lensfoundry-jwst`. **Published
+2026-12-01 on GitHub as [`lensfoundry/lensfoundry`](https://github.com/lensfoundry/lensfoundry)**
+(public; releases only for now — Sam, 2026-11-30: the Zenodo software DOI waits until
+the RNAAS draft exists, to limit excess early versions; no PyPI regardless). The full
+design/decision record (the split plan and the divergence inventory with the per-file
+merge verdicts) lives in the HST satellite's internal docs, not published here.
 
 ## State (2026-11-30)
 
 Done and committed: the skeleton (`pyproject.toml` src-layout, hatchling; MIT LICENSE;
 CITATION.cff with the known Zenodo traps avoided — unquoted `date-released`, single
 `license`), `profile.py` (the seam), and these extractions/merges, each smoke-tested or
-verified from both satellite checkouts (the core is `uv pip install -e`'d into both
-venvs):
+verified from both satellite checkouts (installed into both
+satellite venvs):
 
 - The 2026-11-28 byte-identical GUI stack: `positions_io`, `display_look`, `info_json`
   (verbatim), `isophote_model`, `make_band_overview`, `make_masks`, `make_positions`,
@@ -125,9 +121,12 @@ venvs):
   band() inherits make_psf's top-5-median flux floor (SPT2147-50 F444W checks 13 stars
   vs 8). pyflakes clean.
 
-Still to do, in order: publish the core (GitHub `lensfoundry/lensfoundry`, releases only
-for now — Sam, 2026-11-30: the Zenodo software DOI waits until the RNAAS draft exists, to
-limit excess early versions) → satellite releases (JWST software v1.0.0 minted as the split
+Done 2026-12-01: **published on GitHub as `lensfoundry/lensfoundry`** (public; tag +
+release `v1.0.0`; releases only for now — Sam, 2026-11-30: the Zenodo software DOI waits
+until the RNAAS draft exists, to limit excess early versions). Both satellites pin the
+dependency as `lensfoundry @ git+https://github.com/lensfoundry/lensfoundry@v1.0.0` in
+their pyprojects (replaces the provisional editable install; `uv sync` alone fetches it).
+Remaining, in order: satellite releases (JWST software v1.0.0 minted as the split
 architecture; HST a post-split feature release). **Satellite import rewrites DONE 2026-12-01**
 (Sam's call: FULL rewrite, no shims): both satellites' 19 extracted files left `scripts/`
 and are imported as `lensfoundry.*`; `psf_models` slimmed to each satellite's model tier

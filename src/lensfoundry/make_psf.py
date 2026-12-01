@@ -21,7 +21,11 @@ kernel with its true size and index where every star-built kernel biases R_e by 
 
 The empirical ePSF from the field stars is built beside it as the CHECK
 (psf_kernel_empirical.fits, `empirical_check` in the record), and SHIPS only with
---method empirical, where the band has no model (WFC3/UVIS F475X/F600LP), or if the
+--method empirical, where the band's empirical primary is deliberate (WFC3/UVIS
+F475X/F600LP on the HST route: their only model route is a nearest-pivot STDPSF proxy --
+F467M/F621M, resolvable since 2026-11-25 -- and a wrong-filter proxy is fallback-grade,
+never the shipped kernel: the WFPC2-F555W-for-F606W lesson; the proxy's verified role is
+calibration measurement, e.g. the UVIS blur widths), or if the
 injection fails: isolated field stars in the full science mosaic, postage stamps, an
 oversampled effective PSF (ePSF) with photutils (DAOStarFinder -> extract_stars ->
 EPSFBuilder), point-sampled to the image scale (its samples are already pixel-integrated),
@@ -34,8 +38,10 @@ diverged ePSF or wings failing the pedestal/scatter gate, or with --method model
 a model PSF at the deflector position via the profile's psf_models (ACS: focus-diverse
 ePSF, else STDPSF; WFPC2 F606W: the MAST PSF-database ePSF, else STDPSF; WFC3/IR and the
 gallery UVIS bands: STDPSF -- HST route) and auto-chain make_psf_inject so the canonical
-kernel is drizzle-broadened. SL2S F475X/F600LP have no model grid; make_psf_median.py
-covers them (HST repo only). The JWST route injects STPSF first (make_psf_inject
+kernel is drizzle-broadened. WFC3/UVIS F475X/F600LP stay empirical by decision: their only
+model grid is the nearest-pivot proxy (F467M/F621M), fallback-grade -- never shipped as a
+band kernel; make_psf_median.py covers the star-poor ones (HST repo only). The JWST route
+injects STPSF first (make_psf_inject
 .injected_kernel) and falls back to the analytic STPSF + drop box (PSFMETH='model_stpsf')
 if the injection fails.
 
@@ -1351,6 +1357,7 @@ def _record_update(a, psf_json, sample, lens, filt, record):
     """info_json.update, or under --output a lens_psf_record_<lens>.json in the scratch dir
     (the JWST repo's fix, now shared: a scratch run must not touch the real provenance)."""
     if a.output:
+        os.makedirs(a.output, exist_ok=True)
         dest = os.path.join(a.output, f'lens_psf_record_{lens}.json')
         with open(dest, 'w') as f:
             json.dump(record, f, indent=1)
@@ -1477,7 +1484,7 @@ def main():
     if fld is None:
         print(f'=== NO DATA: {label} {filt} (no mosaic)')
         if not a.pool:
-            info_json.update(psf_json, sample, a.lens, filt, None)
+            _record_update(a, psf_json, sample, a.lens, filt, None)
         sys.exit(0)
     os.makedirs(output_dir, exist_ok=True)
 

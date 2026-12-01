@@ -68,7 +68,9 @@ venvs):
   defaults). `--output` is now the full scratch redirect (the JWST fix): trimmed psf.fits +
   record into the scratch dir (`lens_psf_record_<lens>.json`), injection chain suppressed
   (the HST repo's `--output` promoted into the real tree and updated lens_psf.json —
-  observed live 2026-11-30 on dinos J0849-0412 f475X, recovered from the release zips).
+  observed live 2026-11-30 on dinos J0849-0412 f475X, recovered from the release zips;
+  **backported to the HST repo 2026-12-01**, incl. the no-data record path and
+  `_record_update` creating the scratch dir).
   The flux-floor rule is HST's 2026-11-18 one (median of the top 5) for BOTH satellites,
   superseding the JWST brightest-only rule — the one intended product change (B1938+666
   F115W keeps 12 stars vs 9; with the old rule patched back the JWST products are

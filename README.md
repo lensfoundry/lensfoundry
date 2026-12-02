@@ -3,7 +3,9 @@
 The shared core of the lensfoundry strong-lens reduction repos: the GUI tools, PSF
 tooling and data utilities that
 [lensfoundry-hst](https://github.com/lensfoundry/lensfoundry-hst) and
-lensfoundry-jwst both use, kept here once.
+[lensfoundry-jwst](https://github.com/lensfoundry/lensfoundry-jwst) both use, kept here
+once. **How-to docs for the whole project live in
+[lensfoundry/guide](https://github.com/lensfoundry/guide).**
 
 The code is telescope-agnostic; each satellite supplies its own profile — the sample
 registry, the stamp layout, the telescope policy — through `lensfoundry.profile`

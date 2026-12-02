@@ -7,6 +7,9 @@ from the two satellites: `lensfoundry-hst` and `lensfoundry-jwst`. **Published
 the RNAAS draft exists, to limit excess early versions; no PyPI regardless). The full
 design/decision record (the split plan and the divergence inventory with the per-file
 merge verdicts) lives in the HST satellite's internal docs, not published here.
+**`main` is protected (2026-12-02)** — changes land via a pull request from a fork, for
+admins too; user-facing how-to docs live in
+[lensfoundry/guide](https://github.com/lensfoundry/guide).
 
 ## State (2026-11-30)
 

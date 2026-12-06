@@ -347,7 +347,7 @@ def band_pivot_wavelength(filt):
     f606W), for wavelength ordering. The table is make_band_overview's FILTER_UM (one table for
     both repos' filters; locally imported: keep the module graph one-directional)."""
     import re as _re
-    from make_band_overview import FILTER_UM
+    from lensfoundry.make_band_overview import FILTER_UM
     key = _re.sub(r'_visit\d+$', '', filt)
     if key not in FILTER_UM:
         raise KeyError(f'unknown filter {filt!r}; add its pivot wavelength to '

@@ -1518,7 +1518,7 @@ def main():
     model_kernel, model_info, phase_std = None, {}, None
     if route == 'jwst' and not a.pool and method != 'empirical':
         try:
-            import make_psf_inject
+            import lensfoundry.make_psf_inject as make_psf_inject
             model_kernel, inject_info, phase_std = make_psf_inject.injected_kernel(
                 sample, a.lens, filt, star_size, variant)
             model_info = dict(injection=inject_info)
@@ -1871,7 +1871,7 @@ def main():
             print('  --output scratch run: the injection chain is suppressed (no promotion)')
         else:
             try:
-                import make_psf_inject
+                import lensfoundry.make_psf_inject as make_psf_inject
                 print(f'  model-tier build ({method_used}) -> running drizzle-broadened '
                       f'injection + promoting to canonical ...')
                 make_psf_inject.run_injection(a.lens, a.filt, sample,

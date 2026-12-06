@@ -92,7 +92,7 @@ def _instrument_key(hdr):
     if inst == 'WFC3':
         return 'WFC3_IR' if det == 'IR' else 'WFC3_UVIS'
     if inst == 'NIRCAM':
-        from make_band_overview import FILTER_UM
+        from lensfoundry.make_band_overview import FILTER_UM
         um = FILTER_UM.get(str(hdr.get('FILTER', '')).strip(), 99.0)
         return 'NIRCAM_SW' if um < 2.4 else 'NIRCAM_LW'
     return 'ACS'

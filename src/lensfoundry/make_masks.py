@@ -448,14 +448,17 @@ def centre_kernel(psf):
     return k / total if total else k
 
 
-def colour_index_map(bands, deflector_radius=0.3, snr_floor=3.0, smooth_px=1.0):
+def colour_index_map(bands, deflector_radius=0.3, snr_floor=3.0, smooth_px=1.0, centre_radec=None):
     """Log colour-ratio map of the BLUEST over the REDDEST band, relative to the deflector.
 
     Returns (map, extent_base_band_dict): log10[(B/R) / (B/R)_deflector], so the deflector's
-    own colour reads 0 and a pixel reads blue (negative) / red (positive) against it -- the
-    "two images of one source share a colour" test made visual. (B/R)_deflector is the
-    median ratio within `deflector_radius` arcsec of the stamp centre. Pixels with red-band
-    S/N < `snr_floor` are NaN (a ratio of noise is meaningless).
+    own colour reads 0 and a pixel reads POSITIVE where bluer than it, negative where redder
+    (show on RdBu, positive = blue) -- the "two images of one source share a colour" test
+    made visual. (B/R)_deflector is the median ratio within `deflector_radius` arcsec of the
+    stamp centre, or of `centre_radec` ((ra, dec) deg, in the base band header's frame) when
+    given: a group-centred multi_galaxy stamp's centre is not the deflector, and sampling the
+    reference there normalises by the wrong light (or by none). Pixels with red-band S/N <
+    `snr_floor` are NaN (a ratio of noise is meaningless).
 
     PSF-MATCHED (2026-11-17, the detect_arcs.py rule): each band is convolved with the OTHER
     band's kernel, so both carry PSF_B * PSF_R and the ratio is not a sharp-minus-blurry
@@ -520,6 +523,11 @@ def colour_index_map(bands, deflector_radius=0.3, snr_floor=3.0, smooth_px=1.0):
         ratio = B / np.where(R > 0, R, np.nan)
         snr_R = R / N_R if N_R is not None else np.full_like(R, np.inf)
     cy, cx = (ny - 1) / 2.0, (nx - 1) / 2.0
+    if centre_radec is not None:
+        from astropy.coordinates import SkyCoord
+        w = WCS(base['hdr']).celestial
+        c = SkyCoord(*centre_radec, unit='deg', frame=w.wcs.radesys.lower() or 'icrs')
+        cx, cy = (float(v) for v in w.world_to_pixel(c))
     rr = np.hypot(yy - cy, xx - cx) * ps_t        # arcsec
     centre_ok = (rr < deflector_radius) & np.isfinite(ratio) & (snr_R > 2)
     ref = np.nanmedian(ratio[centre_ok])

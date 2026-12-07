@@ -150,6 +150,20 @@ PSF-stack scope note: the HST-only PSF scripts (`make_psf_median`, `psf_hybrid_v
 core scope (the 2026-11-30 list) — they stay in the HST repo and import the core's
 modules.
 
+**v1.1.0 (2026-12-07): the colour-index map becomes a product.** New entry point
+`make_colour_index` writes `<lens>/stamp<S>_colour_index.fits` (+ a quick-look `.png`) for
+every lens with two filters: the GUIs' own `make_masks.colour_index_map` (log10 of
+bluest/reddest, PSF-matched, over the deflector's ratio; POSITIVE = bluer; show on `RdBu`,
+±0.3 dex), float32 on the finest band's grid with its WCS, parameters in the header
+(`CIBLUE`/`CIRED`/`CIBASE`/`CIDEFRAD`/`CISNRMIN`/`CISMOOTH`/`CIREFCEN`). Regenerable, so
+the satellites ship it in their release archives, not in git. Two fixes found by running it
+over both satellites: `colour_index_map(centre_radec=)` takes the deflector reference at
+the profile's `deflector_radec` (a group-centred multi_galaxy stamp's centre is not the
+deflector; there the reference had been sampled off-galaxy), and `FILTER_UM` gained
+WFC3/UVIS `f438W` (0.4325 µm) — its absence raised `KeyError` in the GUIs' colour panel on
+every gallery lens with F438W. When the bluest band's deflector is undetected (gallery
+J0755+3445 F438W) the map steps to the next-bluest band.
+
 ## Conventions (settled — do not reopen)
 
 - **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not

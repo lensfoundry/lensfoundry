@@ -33,6 +33,7 @@ The GUI tools run as modules from a satellite checkout, e.g.
 uv run python -m lensfoundry.make_masks --sample slacs
 uv run python -m lensfoundry.make_positions --lens J0029-0055
 uv run python -m lensfoundry.choose_best_band --sample cowls-mahler
+uv run python -m lensfoundry.make_colour_index                 # colour-index maps, every multi-band lens
 ```
 
 ## Credit and licence

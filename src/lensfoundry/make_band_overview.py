@@ -82,7 +82,7 @@ ws_path = mast_target_names.ws_path   # the satellite checkout's root, through t
 
 # Pivot wavelength (um) for the column order, both repos' filters. A split visit (f606W_visit2)
 # sorts at its filter's wavelength via _base.
-FILTER_UM = {'f435W': 0.435, 'f450W': 0.450, 'f475X': 0.475, 'f555W': 0.555, 'f600LP': 0.600,
+FILTER_UM = {'f435W': 0.435, 'f438W': 0.4325, 'f450W': 0.450, 'f475X': 0.475, 'f555W': 0.555, 'f600LP': 0.600,
              'f606W': 0.606, 'f814W': 0.814, 'f160W': 1.60,
              'F070W': 0.70, 'F090W': 0.90, 'F115W': 1.15, 'F150W': 1.50, 'F200W': 2.00,
              'F277W': 2.77, 'F356W': 3.56, 'F410M': 4.10, 'F444W': 4.44}

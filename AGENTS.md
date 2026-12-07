@@ -3,7 +3,7 @@
 The core package of the lensfoundry strong-lens reduction repos, extracted 2026-11-30
 from the two satellites: `lensfoundry-hst` and `lensfoundry-jwst`. **Published
 2026-12-01 on GitHub as [`lensfoundry/lensfoundry`](https://github.com/lensfoundry/lensfoundry)**
-(public; releases only for now — Sam, 2026-11-30: the Zenodo software DOI waits until
+(public; releases only for now — 2026-11-30: the Zenodo software DOI waits until
 the RNAAS draft exists, to limit excess early versions; no PyPI regardless). The full
 design/decision record (the split plan and the divergence inventory with the per-file
 merge verdicts) lives in the HST satellite's internal docs, not published here.
@@ -125,13 +125,13 @@ satellite venvs):
   vs 8). pyflakes clean.
 
 Done 2026-12-01: **published on GitHub as `lensfoundry/lensfoundry`** (public; tag +
-release `v1.0.0`; releases only for now — Sam, 2026-11-30: the Zenodo software DOI waits
+release `v1.0.0`; releases only for now — 2026-11-30: the Zenodo software DOI waits
 until the RNAAS draft exists, to limit excess early versions). Both satellites pin the
 dependency as `lensfoundry @ git+https://github.com/lensfoundry/lensfoundry@v1.0.0` in
 their pyprojects (replaces the provisional editable install; `uv sync` alone fetches it).
 Remaining, in order: satellite releases (JWST software v1.0.0 minted as the split
 architecture; HST a post-split feature release). **Satellite import rewrites DONE 2026-12-01**
-(Sam's call: FULL rewrite, no shims): both satellites' 19 extracted files left `scripts/`
+(decision: FULL rewrite, no shims): both satellites' 19 extracted files left `scripts/`
 and are imported as `lensfoundry.*`; `psf_models` slimmed to each satellite's model tier
 (HST keeps the model-tier renderers, JWST the STPSF renderer); the runners invoke
 `python -m lensfoundry.*` and `cd` to their checkout so the cwd profile autodetect
@@ -145,33 +145,20 @@ unit parity, HST end-to-end parity 2026-11-30), and `psf_models` (the
 shared geometry/blur utilities single-homed; the model tier stays per-satellite and is
 reached as `profile.psf_models` — profile.use() binds it next to stamp_paths).
 
-PSF-stack design state for the next session (read the 2026-11-27 inventory verdicts first):
-- `psf_star_check` is a genuine union, not an extraction: the HST port added the split
-  S/N gates, `--calibrate-scale`, the twin-lattice and centroid guards, the error-map
-  pool outliers, and per-camera+filter keys; the JWST original keys per filter and stores
-  the calibration as `charge_diffusion_sigma` (arcsec, per channel) where the HST one
-  uses `blur_sigma_det_px` + `width_scale` (detector px, per camera+filter). Both
-  calibration JSON schemas are telescope policy — plan a profile attribute
-  (e.g. `PSF_CAL_SCHEMA`) rather than unifying the JSONs. The HST `band()` is the
-  superset (untied-lattice twin placement is a no-op where no tie exists).
-- `make_psf` (Sam, 2026-11-30): star pooling AND donor medians both live in core, the
-  profile picks per band; instrument tables (`_BASE`) become profile data.
-- `make_psf_inject`: HST's is canonical; the JWST one is its declared port with
-  Image3Pipeline/tweakreg staging — core = the injection framework, satellite = frame
-  staging + model renderer.
-- The HST-only PSF scripts (`make_psf_median`, `psf_hybrid_veto`, `make_psf_err_injected`,
-  `psf_model_error`, `psf_model_error_injected`) are NOT in the core scope (Sam's
-  2026-11-30 list) — they stay in the HST repo and will import the core's modules.
+PSF-stack scope note: the HST-only PSF scripts (`make_psf_median`, `psf_hybrid_veto`,
+`make_psf_err_injected`, `psf_model_error`, `psf_model_error_injected`) are NOT in the
+core scope (the 2026-11-30 list) — they stay in the HST repo and import the core's
+modules.
 
 ## Conventions (settled — do not reopen)
 
-- **Sam's 2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not
+- **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not
   just the GUI stack); satellites do a FULL import rewrite (`lensfoundry.*`), no shim
   files; `make_dataset_subplots` merges into v1.
 - **HST supersedes** wherever the repos conflict; JWST-only ideas worth keeping are
   union-merged in (see the inventory's list).
 - **Orientation: North DOWN, East LEFT everywhere** (`display_look.ORIGIN = 'upper'`).
-- **`stamp_paths` stays per-repo** (Sam, 2026-11-29), reached through the profile seam.
+- **`stamp_paths` stays per-repo** (2026-11-29), reached through the profile seam.
 - The seam: core modules write `from lensfoundry import profile as mast_target_names`
   and `from lensfoundry.profile import stamp_paths`; `ws_path =
   mast_target_names.ws_path`. Telescope policy lives behind optional profile attributes

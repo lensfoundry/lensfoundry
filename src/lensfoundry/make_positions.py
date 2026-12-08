@@ -777,9 +777,11 @@ def background_renders(sample, lenses, vmax_value=None):
     import subprocess
     import time
     plt.close('all')
-    here = os.path.dirname(os.path.abspath(__file__))
+    # launch by module, never by file path: running <pkgdir>/make_positions.py puts the
+    # package dir on sys.path, where profile.py shadows the stdlib profile module (any
+    # `import cProfile` downstream then explodes); `-m` prepends the cwd instead.
     py = shlex.quote(sys.executable)
-    steps = [f'{py} {shlex.quote(os.path.join(here, "make_positions.py"))} --sample {sample} '
+    steps = [f'{py} -m lensfoundry.make_positions --sample {sample} '
              f'--lens {shlex.quote(l)} --overlays-only'
              + (f' --vmax-value {vmax_value}' if vmax_value is not None else '') for l in lenses]
     log = os.path.join(ws_path, 'data', 'run_logs', f'positions_renders_{sample}_{time.strftime("%Y%m%d_%H%M%S")}.log')

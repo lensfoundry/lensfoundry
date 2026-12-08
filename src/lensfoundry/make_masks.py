@@ -945,13 +945,15 @@ def rerender_overviews(sample, lenses, subplots=()):
         plt.close('all')
     except Exception:
         pass
-    here = os.path.dirname(os.path.abspath(__file__))
+    # launch by module, never by file path: running <pkgdir>/<script>.py puts the
+    # package dir on sys.path, where profile.py shadows the stdlib profile module (any
+    # `import cProfile` downstream then explodes); `-m` prepends the cwd instead.
     py = shlex.quote(sys.executable)
-    steps = [f'{py} {shlex.quote(os.path.join(here, "make_dataset_subplots.py"))} --sample {sample} '
+    steps = [f'{py} -m lensfoundry.make_dataset_subplots --sample {sample} '
              f'--lens {shlex.quote(l)} --filt {f} --force' + (f' --size {s:g}' if s is not None else '')
              for l, f, s in subplots]
     if lenses:
-        steps.append(f'{py} {shlex.quote(os.path.join(here, "make_band_overview.py"))} --sample {sample} --lens '
+        steps.append(f'{py} -m lensfoundry.make_band_overview --sample {sample} --lens '
                      + ' '.join(shlex.quote(l) for l in lenses))
     log = os.path.join(ws_path, 'data', 'run_logs', f'band_overview_{sample}_{time.strftime("%Y%m%d_%H%M%S")}.log')
     os.makedirs(os.path.dirname(log), exist_ok=True)

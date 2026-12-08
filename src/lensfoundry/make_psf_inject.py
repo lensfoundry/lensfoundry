@@ -92,8 +92,9 @@ def _policy(name, default):
 # `det_scale` is the detector pixel scale the model PSF is rendered at. resetbits matches the
 # pass we emulate: 0 keeps the science CR mask (ACS/WFPC2 CR pass), 4096 clears stale CR
 # flags on F160W (which has no CR pass). final_pixfrac None -> omit (ACS keeps the default).
-# WFPC2 drizzles with the gaussian kernel (2026-12-08, the WF3 moire mitigation): the
-# injected re-drizzle must match or the kernel would carry the square-drop broadening.
+# WFPC2 and WFC3/IR drizzle with the gaussian kernel (2026-12-08, the oversampled-drizzle
+# moire mitigation): the injected re-drizzle must match or the kernel would carry the
+# square-drop broadening. ACS/WFC3-UVIS stay square (native-scale drizzles, no beat).
 _DRIZ = {
     'ACS/WFC': dict(input='flc', suffix='drc', det_scale=0.05,
                     driz_sep_scale=0.05, driz_sep_bits='256,64,16',
@@ -102,6 +103,7 @@ _DRIZ = {
     'WFC3/IR': dict(input='flt', suffix='drz', det_scale=0.1283,
                     driz_sep_scale=0.1283, driz_sep_bits='512',
                     final_scale=0.06, final_pixfrac=1.0, final_bits='512',
+                    final_kernel='gaussian',
                     wht_type='ERR', resetbits=4096),
     'WFPC2':   dict(input='wf3', suffix='drw', det_scale=0.0996,
                     driz_sep_scale=0.0996, driz_sep_bits='8,1024',

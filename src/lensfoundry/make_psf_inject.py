@@ -92,9 +92,11 @@ def _policy(name, default):
 # `det_scale` is the detector pixel scale the model PSF is rendered at. resetbits matches the
 # pass we emulate: 0 keeps the science CR mask (ACS/WFPC2 CR pass), 4096 clears stale CR
 # flags on F160W (which has no CR pass). final_pixfrac None -> omit (ACS keeps the default).
-# WFPC2 and WFC3/IR drizzle with the gaussian kernel (2026-12-08, the oversampled-drizzle
-# moire mitigation): the injected re-drizzle must match or the kernel would carry the
-# square-drop broadening. ACS/WFC3-UVIS stay square (native-scale drizzles, no beat).
+# WFPC2 and WFC3/IR drizzle to 0.08" with the square kernel (2026-12-09, the
+# oversampled-drizzle moire fix: at 0.08" the alias folds below Nyquist and the coherent
+# pattern collapses to sky level; measured on J0044+0113 f606W and J0819+4534 f160W).
+# The injected re-drizzle must match the science drizzle exactly. ACS/WFC3-UVIS stay at
+# native scale (no beat there).
 _DRIZ = {
     'ACS/WFC': dict(input='flc', suffix='drc', det_scale=0.05,
                     driz_sep_scale=0.05, driz_sep_bits='256,64,16',
@@ -102,13 +104,11 @@ _DRIZ = {
                     wht_type='ERR', resetbits=0),
     'WFC3/IR': dict(input='flt', suffix='drz', det_scale=0.1283,
                     driz_sep_scale=0.1283, driz_sep_bits='512',
-                    final_scale=0.06, final_pixfrac=1.0, final_bits='512',
-                    final_kernel='gaussian',
+                    final_scale=0.08, final_pixfrac=1.0, final_bits='512',
                     wht_type='ERR', resetbits=4096),
     'WFPC2':   dict(input='wf3', suffix='drw', det_scale=0.0996,
                     driz_sep_scale=0.0996, driz_sep_bits='8,1024',
-                    final_scale=0.05, final_pixfrac=1.0, final_bits='8,1024',
-                    final_kernel='gaussian',
+                    final_scale=0.08, final_pixfrac=1.0, final_bits='8,1024',
                     wht_type='IVM', resetbits=0),
     'WFC3/UVIS': dict(input='flc', suffix='drc', det_scale=0.0396,
                       driz_sep_scale=0.0396, driz_sep_bits='256,64,16',

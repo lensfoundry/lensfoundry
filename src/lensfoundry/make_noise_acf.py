@@ -13,7 +13,15 @@ the full noise covariance; the raw C(0) and the subtracted floor are in the head
 
 --source mosaic (default): the measure_corr_factor region -- the stamp's own mosaic
 (same pass, same reduction), +-30" about the stamp centre minus 6" around the lens,
-minus detected sources (3 sigma). Needs the drizzled mosaics (a disk layer in the HST
+minus detected sources (3 sigma), then the patch-median kernel: the median of the
+per-10"-tile kernels (the corr-factor campaign's statistic applied to the shape),
+falling back to the whole-region kernel only when fewer than 8 tiles qualify. The
+patch median is needed, not cosmetic: a smooth large-scale component (deflector
+outskirts, group members) is correlated at EVERY lag, so a region-wide ACF reads it
+as noise correlation at lags 1-4 px too -- 2026-12-13: J2302-0840 f606W read K(0,1)
+0.92 / lattice-lag 0.55 whole-region vs 0.72 / 0.03 patch-median, the patch values
+matching clean fields and the campaign's patch factors; on clean fields the two
+statistics agree to ~0.002. Needs the drizzled mosaics (a disk layer in the HST
 repo). This is the route the corr factors themselves are measured on, and the only
 clean one for 12" stamps of massive deflectors: on J0044+0113 the lens light reaches
 the stamp edge (+2 sigma at the corners) and its asymmetric outer halo defeats every
@@ -57,6 +65,9 @@ NSIG = 3.0                       # detection threshold (x background rms)
 HIPASS_ARCSEC = 2.55             # high-pass median filter (= 51 px at 0.05")
 LATTICE_ARCSEC = 0.30            # kernel covers lags out to ceil(this / scale)
 FLOOR_ANNULUS_ARCSEC = (0.35, 0.60)   # Chebyshev annulus defining the ACF floor
+PATCH_ARCSEC = 10.0              # patch-median tile size (the corr-factor statistic)
+PATCH_MIN_USABLE = 0.3           # a tile counts when >= this fraction is usable sky
+MIN_PATCHES = 8                  # fewer -> fall back to the whole-region kernel
 SENTINEL = 1.0e7                 # noise maps mark excluded pixels at 1e8
 MIN_USABLE = 900                 # refuse to measure on less sky than this
 MASK_DILATE = 2                  # px the contaminant mask is dilated by
@@ -159,6 +170,41 @@ def kernel_tail(img, noise, usable, scale, pixfrac, native):
                 r_win=r_win, hipass_px=hipass_px)
 
 
+def kernel_tail_patches(img, noise, usable, scale, pixfrac, native):
+    """Median of the per-tile kernel_tail over PATCH_ARCSEC tiles -- the
+    corr-factor campaign's patch-median statistic applied to the kernel shape.
+    A smooth large-scale component (deflector outskirts, group members) is
+    correlated at EVERY lag, so a single region-wide ACF reads it as noise
+    correlation at lags 1-4 px as well (2026-12-13: J2302-0840 f606W read
+    K(0,1) 0.92 / lattice-lag 0.55 whole-region vs 0.72 / 0.03 patch-median,
+    the patch values matching clean fields and the campaign's patch factors).
+    On clean fields the two agree to ~0.002, so this is the default for the
+    mosaic source. Returns None when fewer than MIN_PATCHES tiles qualify."""
+    pw = int(PATCH_ARCSEC / scale)
+    ny, nx = img.shape
+    kernels, c0s, floors, rwins = [], [], [], []
+    for y0 in range(0, ny - pw + 1, pw):
+        for x0 in range(0, nx - pw + 1, pw):
+            sl = np.s_[y0:y0 + pw, x0:x0 + pw]
+            if usable[sl].mean() < PATCH_MIN_USABLE:
+                continue
+            try:
+                t = kernel_tail(img[sl], noise[sl], usable[sl], scale, pixfrac,
+                                native)
+            except ValueError:
+                continue
+            kernels.append(t['kernel'])
+            c0s.append(t['c0'])
+            floors.append(t['floor'])
+            rwins.append(t['r_win'])
+    if len(kernels) < MIN_PATCHES:
+        return None
+    return dict(kernel=np.median(np.array(kernels), axis=0).astype(np.float32),
+                lag=kernels[0].shape[0] // 2, c0=float(np.median(c0s)),
+                floor=float(np.median(floors)), r_win=float(np.median(rwins)),
+                hipass_px=_odd(HIPASS_ARCSEC / scale), n_patch=len(kernels))
+
+
 def write_kernel(stamp, kernel, cards):
     prefix = os.path.basename(stamp).split('_sci.fits')[0]
     hdr = fits.Header()
@@ -215,7 +261,10 @@ def measure_mosaic(sample, lens, filt, stamp, lens_r, half):
     n_usable = int(usable.sum())
     if n_usable < MIN_USABLE:
         raise ValueError(f'only {n_usable} usable sky pixels (< {MIN_USABLE})')
-    t = kernel_tail(img, np.sqrt(var), usable, scale, pixfrac, native)
+    t = kernel_tail_patches(img, np.sqrt(var), usable, scale, pixfrac, native)
+    patch_median = t is not None
+    if not patch_median:
+        t = kernel_tail(img, np.sqrt(var), usable, scale, pixfrac, native)
     cards = dict(
         SAMPLE=(sample, 'sample'), LENS=(lens, 'lens'), FILT=(filt, 'band dir'),
         VARIANT=(variant or 'canonical', 'reduction variant'),
@@ -238,13 +287,16 @@ def measure_mosaic(sample, lens, filt, stamp, lens_r, half):
         ACFLR=(lens_r, 'central cut arcsec'),
         ACFNSIG=(NSIG, 'source-mask sigma'),
         ACFHIP=(t['hipass_px'], 'high-pass median px'),
+        ACFPMED=(int(patch_median), 'patch-median 10" tiles (0=whole region)'),
+        ACFNPTCH=(t.get('n_patch', 0), 'tiles in the patch median'),
         ACFSTALE=(int(stale), 'mosaic != stamp'),
     )
     name = write_kernel(stamp, t['kernel'], cards)
     return dict(kernel=name, source='mosaic', scale=scale, lag=t['lag'], c0=t['c0'],
                 floor=t['floor'], r_win=t['r_win'],
                 noisecor=float(nh.get('NOISECOR', 1.0)), n_usable=n_usable,
-                stale=bool(stale), variant=variant or 'canonical')
+                stale=bool(stale), variant=variant or 'canonical',
+                n_patch=t.get('n_patch', 0))
 
 
 def measure_stamp(sample, lens, filt, stamp, lens_r):

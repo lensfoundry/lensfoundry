@@ -777,9 +777,11 @@ def background_renders(sample, lenses, vmax_value=None):
     import subprocess
     import time
     plt.close('all')
-    here = os.path.dirname(os.path.abspath(__file__))
+    # launch by module, never by file path: running <pkgdir>/make_positions.py puts the
+    # package dir on sys.path, where profile.py shadows the stdlib profile module (any
+    # `import cProfile` downstream then explodes); `-m` prepends the cwd instead.
     py = shlex.quote(sys.executable)
-    steps = [f'{py} {shlex.quote(os.path.join(here, "make_positions.py"))} --sample {sample} '
+    steps = [f'{py} -m lensfoundry.make_positions --sample {sample} '
              f'--lens {shlex.quote(l)} --overlays-only'
              + (f' --vmax-value {vmax_value}' if vmax_value is not None else '') for l in lenses]
     log = os.path.join(ws_path, 'data', 'run_logs', f'positions_renders_{sample}_{time.strftime("%Y%m%d_%H%M%S")}.log')
@@ -1078,6 +1080,10 @@ def process_lens(lens, filt_dirs, sample, requested_filt, drizzle_pass, force,
         # and the next froze the window ~20 s a lens. They are rebuilt from the JSONs just
         # written, in one detached process at the end of the run (background_renders).
         written.append({'filt': filt, 'prefix': prefix,
+                        # The grid this band's file was written on -- without it a band that
+                        # only ever received the broadcast has no grid record of its own
+                        # (the 2026-12-12 gate gap: 76 such bands).
+                        'grid': make_masks.grid_record(band_hdr),
                         'reprojection_shift_mas': round(shift_mas, 2),
                         'band_tie_mas': (None if not tie else tie['mas']),
                         'band_tie_px': (None if not tie or tie['mas'] is None
@@ -1104,6 +1110,10 @@ def process_lens(lens, filt_dirs, sample, requested_filt, drizzle_pass, force,
         'marked_prefix': display_prefix,
         'drizzle_pass': make_masks.stamp_pass_of(display_dir, display_prefix) or 'single',
         'pixel_scale_arcsec': round(pixel_scales, 6),
+        # The grid the positions were marked on (shape, scale, CRPIX/CRVAL, centre RA/Dec).
+        # A re-cut that keeps the centre but shifts the grid (the 2026-12-08 re-tie class)
+        # is detectable from this record; the analysis-side staging gate checks it.
+        'grid': make_masks.grid_record(marked_hdr),
         'snap_radius_px': search_box_size,
         'snap_moved_px_max': (round(max(moved)/pixel_scales, 2) if moved else None),
         'snap_moved_px_mean': (round(sum(moved)/len(moved)/pixel_scales, 2) if moved else None),

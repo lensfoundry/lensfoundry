@@ -164,6 +164,17 @@ WFC3/UVIS `f438W` (0.4325 µm) — its absence raised `KeyError` in the GUIs' co
 every gallery lens with F438W. When the bluest band's deflector is undetected (gallery
 J0755+3445 F438W) the map steps to the next-bluest band.
 
+**Unreleased (2026-12-12): grid provenance on the hand-made products.** Contaminant and
+arc masks are now written with the science stamp's celestial WCS in their own header
+(`MASKGRID='SCI'`; `make_masks.stamp_grid_cards`, `make_masks.write_mask_fits`,
+`make_arc_masks.write_arc_mask`), and positions records gain a `grid` record (shape,
+pixel scale, CRPIX, CRVAL, stamp-centre RA/Dec; `make_masks.grid_record`) in
+`lens_positions.json` — both at record level (the marked band) and per `broadcast_to`
+entry, so a band that only ever received the broadcast has a verifiable grid of its own. Closes the blind spot behind the HST 2026-12-08 re-tie grid shift:
+a re-cut can keep the stamp centre while moving the grid under pixel-pinned masks, and a
+consumer checking only array shapes could not see it. The HST satellite backfilled all
+existing masks/records (`scripts/backfill_grid_provenance.py` there).
+
 ## Conventions (settled — do not reopen)
 
 - **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not

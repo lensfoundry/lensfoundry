@@ -975,7 +975,18 @@ def main():
         stamp_wcs = cut.wcs
         sci_cut_data = s
     else:
-        wht_stamp = make_stamp(wht_data, WCS(wht_hdr), position, a.size)
+        # Cut the weight map with the SCIENCE WCS: the arrays share the drizzle output
+        # grid (same NAXIS/CRPIX), but AstroDrizzle's WFPC2 _wht header drops RADESYS,
+        # so WCS(wht_hdr) falls back to FK5 J2000 while the sci header is ICRS -- a
+        # ~23 mas frame-bias shift that flips the cutout rounding and left 59 stamps
+        # with noise maps offset by a whole pixel (found via the J0044 0.08" pilot,
+        # 2026-12-09).
+        if wht_data.shape != sci_data.shape:
+            print(f"  WARNING: wht shape {wht_data.shape} != sci shape "
+                  f"{sci_data.shape}; falling back to the wht header WCS")
+            wht_stamp = make_stamp(wht_data, WCS(wht_hdr), position, a.size)
+        else:
+            wht_stamp = make_stamp(wht_data, wcs, position, a.size)
 
         # Calibrate 1/sqrt(WHT) into a real sigma map. This is a units correction, not a
         # tuning knob: see weight_to_sigma_scale().

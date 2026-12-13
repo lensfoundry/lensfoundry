@@ -175,6 +175,22 @@ a re-cut can keep the stamp centre while moving the grid under pixel-pinned mask
 consumer checking only array shapes could not see it. The HST satellite backfilled all
 existing masks/records (`scripts/backfill_grid_provenance.py` there).
 
+**Unreleased (2026-12-12): the noise-ACF kernel becomes a product.** New entry point
+`make_noise_acf` writes `stamp<S>_noise_acf.fits` per stamp: the sigma-normalised
+blank-sky 2D ACF, floor-subtracted (Chebyshev annulus 0.35–0.60″), normalised
+K(0) = 1, half-size ceil(0.30″/scale) so it covers the resampling lattice — the shape
+companion to the scalar NOISECOR, for fitting-side noise covariance. Two sources:
+`--source mosaic` (default; the measure_corr_factor region on the stamp's own mosaic,
+±30″ minus 6″ around the lens — needs the drizzled mosaics) and `--source stamp`
+(fallback; isophote-subtracted, detection on the high-passed u, adaptive-radius scan
+that excludes annuli with structure or unsubtracted light). The stamp source is
+contaminated on 12″ stamps of bright deflectors — the lens light reaches the stamp
+edge and an asymmetric outer halo defeats every stamp-local subtraction (HST pilot:
+J0044+0113 worst, kernels inflated 2–3× at lags 1–4 vs the mosaic R ladders) — so the
+mosaic source is the default and the stamp source fails loudly when no clean annulus
+survives. ACF recipe identical to `measure_corr_factor.acf_ratio`; validated on
+synthetic correlated noise (max deviation 0.011, lattice spikes recovered).
+
 ## Conventions (settled — do not reopen)
 
 - **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not

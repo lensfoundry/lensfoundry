@@ -215,6 +215,52 @@ def pixel_scale_from_header(hdr):
     return float(proj_plane_pixel_scales(WCS(hdr).celestial)[0] * 3600.0)
 
 
+def grid_record(hdr):
+    """Compact record of the stamp grid a hand-made product was drawn/marked on: the
+    shape and pixel scale, the WCS reference point (CRPIX/CRVAL), and the sky position of
+    the stamp centre that arcsec offsets are measured from.
+
+    Recorded in the provenance JSONs so a later grid shift is detectable: a re-cut can
+    keep the stamp CENTRE while moving the GRID (the 2026-12-08 re-tie class of shift,
+    where the cut window landed whole pixels away on the re-tied mosaic), and a consumer
+    that checks only array shapes cannot see it.
+    """
+    w = WCS(hdr).celestial
+    n_y, n_x = int(hdr['NAXIS2']), int(hdr['NAXIS1'])
+    centre = w.pixel_to_world((n_x - 1) / 2.0, (n_y - 1) / 2.0)
+    return {'shape': [n_y, n_x],
+            'pixel_scale_arcsec': round(pixel_scale_from_header(hdr), 6),
+            'crpix': [round(float(v), 4) for v in w.wcs.crpix],
+            'crval': [round(float(v), 8) for v in w.wcs.crval],
+            'centre_radec': [round(float(centre.ra.deg), 8),
+                             round(float(centre.dec.deg), 8)]}
+
+
+def stamp_grid_cards(path, sci_hdr):
+    """Add the celestial WCS of the science-stamp header `sci_hdr` to the FITS file at
+    `path`, in place, plus a MASKGRID card saying where it came from.
+
+    Mask FITS are otherwise bare arrays (aplt.fits_array): pixel (r, c) of the mask IS
+    pixel (r, c) of the science stamp beside it, an arrangement a re-cut can break
+    silently (the 2026-12-08 re-tie grid shift -- masks stayed pixel-pinned while the
+    stamp content moved whole pixels). With the grid in the header, any reader can verify
+    the mask and its stamp still share a sky instead of trusting the pairing.
+    """
+    with fits.open(path, mode='update') as hdul:
+        hdr = hdul[0].header
+        hdr.update(WCS(sci_hdr).celestial.to_header())
+        hdr['MASKGRID'] = ('SCI', 'science-stamp WCS (grid this mask is on)')
+
+
+def write_mask_fits(mask_bool, pixel_scales, sci_hdr, path):
+    """Write the contaminant mask FITS (al.Mask2D, True = excluded) with the science
+    stamp's WCS stamped into its header -- see stamp_grid_cards."""
+    aplt.fits_array(array=al.Mask2D(mask=np.asarray(mask_bool, dtype=bool),
+                                    pixel_scales=pixel_scales),
+                    file_path=path, overwrite=True)
+    stamp_grid_cards(path, sci_hdr)
+
+
 # The stamp size the GUI tools work on. Every size shares one band directory, so the size
 # picks the prefix (stamp12_*, stamp20_*) rather than a tree; each tool's main() sets this
 # from its --size before discovering targets.
@@ -1088,8 +1134,7 @@ def process_lens_mask(lens, filt_dirs, sample, requested_filt, drizzle_pass, for
             out_bool = reproject_mask_bool(scribbled, src_wcs, WCS(band_hdr).celestial,
                                            (band_hdr['NAXIS2'], band_hdr['NAXIS1']))
         mask_path = os.path.join(stamp_dir, f'{prefix}_mask.fits')
-        aplt.fits_array(array=al.Mask2D(mask=out_bool, pixel_scales=band_ps),
-                        file_path=mask_path, overwrite=True)
+        write_mask_fits(out_bool, band_ps, band_hdr, mask_path)
         n_excl = int(np.asarray(out_bool).sum())
         print(f"  wrote {mask_path}  ({source_tag if is_draw else f'reprojected<-{display_filt}'}"
               f", {n_excl}px excluded)")

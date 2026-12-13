@@ -191,8 +191,11 @@ def measure_mosaic(sample, lens, filt, stamp, lens_r, half):
         x0, y0 = (int(round(float(v))) for v in wcs.world_to_pixel(sky0))
         ny, nx = stamp_sci.shape
         mos_patch = np.asarray(h[0].data[y0:y0 + ny, x0:x0 + nx], dtype=np.float64)
+        # Tolerance, not bitwise equality: a stamp re-cut through float64 re-rounds the
+        # last float32 bit, which bitwise-compared stale on 37 bands (2026-12-13).
         stale = not (mos_patch.shape == stamp_sci.shape and
-                     np.array_equal(mos_patch, stamp_sci, equal_nan=True))
+                     np.allclose(mos_patch, stamp_sci, rtol=1e-6, atol=1e-8,
+                                 equal_nan=True))
         scale = float(proj_plane_pixel_scales(wcs.celestial)[0] * 3600.0)
         cx, cy = x0 + (nx - 1) / 2.0, y0 + (ny - 1) / 2.0
         hw = int(half / scale)

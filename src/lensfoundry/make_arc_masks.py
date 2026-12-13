@@ -316,15 +316,19 @@ def save_arc_qc_png(stamp_dir, prefix, arc_bool, pixel_scales, out_path, lens, f
     fig.savefig(out_path, dpi=110)
 
 
-def write_arc_mask(arc_bool, pixel_scales, path):
+def write_arc_mask(arc_bool, pixel_scales, path, sci_hdr):
     """Write the arc mask in al.Mask2D convention (True = EXCLUDED, so only the painted arc
     region survives) and stamp the polarity into the header, since this file's meaning is
-    the inverse of what was painted."""
+    the inverse of what was painted. The science stamp's WCS goes in too
+    (make_masks.stamp_grid_cards), so the mask's grid is verifiable against the stamp it
+    masks after any re-cut."""
     excluded = ~np.asarray(arc_bool, dtype=bool)
     aplt.fits_array(array=al.Mask2D(mask=excluded, pixel_scales=pixel_scales),
                     file_path=path, overwrite=True)
     with fits.open(path, mode='update') as hdul:
         hdr = hdul[0].header
+        hdr.update(WCS(sci_hdr).celestial.to_header())
+        hdr['MASKGRID'] = ('SCI', 'science-stamp WCS (grid this mask is on)')
         hdr['MASKTYPE'] = ('ARCS', 'hand-drawn lensed-source (arc/multiple-image) mask')
         hdr['MASKPOL'] = ('True=excluded', 'al.Mask2D convention; ~mask is the arc region')
         hdr['NARCPX'] = (int(np.asarray(arc_bool).sum()), 'pixels inside the arc region')
@@ -477,7 +481,7 @@ def process_lens_arc_mask(lens, filt_dirs, sample, requested_filt, drizzle_pass,
             arc_region, src_wcs, WCS(band_hdr).celestial,
             (band_hdr['NAXIS2'], band_hdr['NAXIS1']))
         mask_path = os.path.join(stamp_dir, f'{prefix}_{ARC_SUFFIX}.fits')
-        write_arc_mask(band_arc, band_ps, mask_path)
+        write_arc_mask(band_arc, band_ps, mask_path, band_hdr)
         save_arc_qc_png(stamp_dir, prefix, band_arc, band_ps,
                         os.path.join(stamp_dir, f'{prefix}_{ARC_SUFFIX}.png'), lens, filt,
                         stretch=stretch, vmin_percent=vmin_percent,

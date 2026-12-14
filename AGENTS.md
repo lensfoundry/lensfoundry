@@ -191,6 +191,14 @@ mosaic source is the default and the stamp source fails loudly when no clean ann
 survives. ACF recipe identical to `measure_corr_factor.acf_ratio`; validated on
 synthetic correlated noise (max deviation 0.011, lattice spikes recovered).
 
+**Unreleased (2026-12-15): WFPC2 injected re-drizzles go native.** `make_psf_inject._DRIZ['WFPC2']`
+now matches the HST production decision (0.0996″/px, square, pixfrac 1.0): the matched-model
+fits rejected every oversampled WFPC2 grid because the non-integer-period resampling
+checkerboard can steer a pixelized source fit on a steep core; on the native grid the
+undersampling is ordinary input-pixel sampling. WFC3/IR remains on the canonical
+0.06″/gaussian product while its own scale variants are tested. ACS/WFC and WFC3/UVIS are
+unchanged (native scale).
+
 ## Conventions (settled — do not reopen)
 
 - **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not

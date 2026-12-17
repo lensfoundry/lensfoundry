@@ -95,8 +95,10 @@ def _policy(name, default):
 # WFPC2 drizzles at its native 0.0996" with the square kernel (2026-12-15 production
 # decision: every oversampled grid leaves a non-integer-period resampling checkerboard
 # that steers pixelized source fits on steep cores; on the native grid the undersampling
-# is ordinary input-pixel sampling the forward model represents). WFC3/IR stays on the
-# canonical 0.06"/gaussian product while its own scale variants are tested. The injected
+# is ordinary input-pixel sampling the forward model represents). WFC3/IR followed on
+# 2026-12-18 (native 0.1283", square): the scale-variant fits showed no oversampled grid
+# beating native, and individual-exposure modelling is the likely next step for F160W, so
+# the canonical product moves to the native grid the same way WFPC2 did. The injected
 # re-drizzle must match the science drizzle exactly. ACS/WFC3-UVIS stay at native scale
 # (no beat there).
 _DRIZ = {
@@ -106,8 +108,8 @@ _DRIZ = {
                     wht_type='ERR', resetbits=0),
     'WFC3/IR': dict(input='flt', suffix='drz', det_scale=0.1283,
                     driz_sep_scale=0.1283, driz_sep_bits='512',
-                    final_scale=0.06, final_pixfrac=1.0, final_bits='512',
-                    final_kernel='gaussian', wht_type='ERR', resetbits=4096),
+                    final_scale=0.1283, final_pixfrac=1.0, final_bits='512',
+                    final_kernel='square', wht_type='ERR', resetbits=4096),
     'WFPC2':   dict(input='wf3', suffix='drw', det_scale=0.0996,
                     driz_sep_scale=0.0996, driz_sep_bits='8,1024',
                     final_scale=0.0996, final_pixfrac=1.0, final_bits='8,1024',

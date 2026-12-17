@@ -199,9 +199,16 @@ back out before the C(0) gain applies. Older kernels were backfilled header-only
 now matches the HST production decision (0.0996″/px, square, pixfrac 1.0): the matched-model
 fits rejected every oversampled WFPC2 grid because the non-integer-period resampling
 checkerboard can steer a pixelized source fit on a steep core; on the native grid the
-undersampling is ordinary input-pixel sampling. WFC3/IR remains on the canonical
-0.06″/gaussian product while its own scale variants are tested. ACS/WFC and WFC3/UVIS are
+undersampling is ordinary input-pixel sampling. ACS/WFC and WFC3/UVIS are
 unchanged (native scale).
+
+**Unreleased (2026-12-18): WFC3/IR injected re-drizzles go native too.**
+`make_psf_inject._DRIZ['WFC3/IR']` follows the HST production decision of the same day
+(F160W canonical at 0.1283″/px, square, pixfrac 1.0): the F160W scale-variant fits found
+no oversampled grid beating native, same verdict as WFPC2. `make_psf._INSTR_SCALE['WFC3/IR']`
+stays 0.06 — the star-selection gates were tuned on the 0.06″ grid and the
+reference-to-actual rescale (2026-12-18, `resolve_params`) is what adapts them to the
+native products.
 
 ## Conventions (settled — do not reopen)
 

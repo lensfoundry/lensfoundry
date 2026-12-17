@@ -9,7 +9,10 @@ and normalised to K(0) = 1, out to a lag that covers the ~0.25-0.29" resampling 
 (the WFPC2 moire work of 2026-12 showed most blank-sky fluctuation power beyond the
 immediate drop lives there). The fitting side convolves it with its sigma field to get
 the full noise covariance; the raw C(0) and the subtracted floor are in the header
-(ACFC0, ACFFLOOR) so the un-normalised ACF is recoverable.
+(ACFC0, ACFFLOOR) so the un-normalised ACF is recoverable. ACFWSG = sqrt(ACFC0) /
+NOISECOR is the whitening gain: the per-pixel sigma of the whitened map is
+noise_map x ACFWSG (the ACF was measured against the pre-NOISECOR noise, so the
+map's NOISECOR inflation must be divided back out before the C(0) gain is applied).
 
 --source mosaic (default): the measure_corr_factor region -- the stamp's own mosaic
 (same pass, same reduction), +-30" about the stamp centre minus 6" around the lens,
@@ -280,6 +283,8 @@ def measure_mosaic(sample, lens, filt, stamp, lens_r, half):
         ACFL=(t['lag'], 'kernel half-size px'),
         ACFC0=(round(t['c0'], 6), 'raw ACF at lag 0'),
         ACFFLOOR=(round(t['floor'], 8), 'subtracted floor'),
+        ACFWSG=(round(t['c0'] ** 0.5 / float(nh.get('NOISECOR', 1.0)), 6),
+                'whitened sigma = noise map x ACFWSG'),
         ACFANN1=(FLOOR_ANNULUS_ARCSEC[0], 'floor annulus in arcsec'),
         ACFANN2=(FLOOR_ANNULUS_ARCSEC[1], 'floor annulus out arcsec'),
         ACFRWIN=(round(t['r_win'], 4), 'R_sub at drizzle window'),
@@ -363,6 +368,8 @@ def measure_stamp(sample, lens, filt, stamp, lens_r):
         ACFL=(t['lag'], 'kernel half-size px'),
         ACFC0=(round(t['c0'], 6), 'raw ACF at lag 0'),
         ACFFLOOR=(round(t['floor'], 8), 'subtracted floor'),
+        ACFWSG=(round(t['c0'] ** 0.5 / float(nh.get('NOISECOR', 1.0)), 6),
+                'whitened sigma = noise map x ACFWSG'),
         ACFANN1=(FLOOR_ANNULUS_ARCSEC[0], 'floor annulus in arcsec'),
         ACFANN2=(FLOOR_ANNULUS_ARCSEC[1], 'floor annulus out arcsec'),
         ACFRWIN=(round(t['r_win'], 4), 'R_sub at drizzle window'),

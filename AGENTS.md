@@ -189,7 +189,11 @@ edge and an asymmetric outer halo defeats every stamp-local subtraction (HST pil
 J0044+0113 worst, kernels inflated 2–3× at lags 1–4 vs the mosaic R ladders) — so the
 mosaic source is the default and the stamp source fails loudly when no clean annulus
 survives. ACF recipe identical to `measure_corr_factor.acf_ratio`; validated on
-synthetic correlated noise (max deviation 0.011, lattice spikes recovered).
+synthetic correlated noise (max deviation 0.011, lattice spikes recovered). The header also carries ACFWSG = sqrt(ACFC0) / NOISECOR
+(2026-12-17): the per-pixel sigma of the whitened map is noise_map x ACFWSG — the ACF
+is measured against the pre-NOISECOR noise, so the map's NOISECOR inflation is divided
+back out before the C(0) gain applies. Older kernels were backfilled header-only
+(satellite script `backfill_acfwsg.py`).
 
 **Unreleased (2026-12-15): WFPC2 injected re-drizzles go native.** `make_psf_inject._DRIZ['WFPC2']`
 now matches the HST production decision (0.0996″/px, square, pixfrac 1.0): the matched-model

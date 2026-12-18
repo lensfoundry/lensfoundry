@@ -125,7 +125,6 @@ def build_figure(sample, lens, fig=None):
     Plain `Figure`, never pyplot: make_masks.py and choose_best_band.py import this module
     mid-GUI, and a pyplot import (or matplotlib.use) here would switch their backend, so every
     later GUI window would flash and return unanswered."""
-    from autogalaxy.gui.display_util import mask_boundary
     prefix = stamp_paths.stamp_prefix(stamp_paths.modelling_size(lens, sample))
     lens_dir = stamp_paths.lens_dir(ws_path, 'stamps', sample, lens)
     bands = {}
@@ -258,16 +257,17 @@ def build_figure(sample, lens, fig=None):
                           origin=display_look.ORIGIN, cmap=display_look.CMAP, vmin=0.0, vmax=1.0,
                           extent=ext, interpolation='nearest')
             if mask is not None and mask[rs, cs].any():
-                edge = mask_boundary(mask[rs, cs])
-                # black line on a thin white halo: red blended into inferno's bright end, and a
-                # bare black line would vanish on its dark sky (the halo is the positions
-                # crosses' convention)
-                from scipy.ndimage import binary_dilation
-                halo = binary_dilation(edge, iterations=1) & ~edge
-                rgba = np.zeros(edge.shape + (4,))
-                rgba[halo] = (1.0, 1.0, 1.0, 0.7)
-                rgba[edge] = (0.0, 0.0, 0.0, 0.95)
-                ax.imshow(rgba, origin=display_look.ORIGIN, extent=ext, interpolation='nearest')
+                # Vector outline on the pixel boundary, black on a white halo (red blended
+                # into inferno's bright end, and a bare black line would vanish on its dark
+                # sky -- the halo is the positions crosses' convention). Contour strokes are
+                # point-width, NOT a pixel burn: the old burn's white halo ring sat on KEPT
+                # pixels, covering ~0.1-0.13" of signal per side at the native WFPC2/WFC3-IR
+                # scales (2026-12-18).
+                m = mask[rs, cs].astype(float)
+                ax.contour(m, levels=[0.5], colors='white', linewidths=2.0, alpha=0.7,
+                           extent=ext, origin=display_look.ORIGIN)
+                ax.contour(m, levels=[0.5], colors='black', linewidths=0.9,
+                           extent=ext, origin=display_look.ORIGIN)
             if zoom:
                 xl, yl = (-half_zoom, half_zoom), (-half_zoom, half_zoom)
             else:

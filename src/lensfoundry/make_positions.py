@@ -544,11 +544,15 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
                     base, b['ps'], stretch=stretch, vmin_percent=vmin_percent,
                     vmax_percent=vmax_percent, asinh_a=asinh_a, exclude=exclude,
                     vmax_value=vmax_value).native)
-                if cont is not None:
-                    # Outline ON the masked pixels (mask_boundary is an INNER boundary), so
-                    # the outline survives the interior being blanked to the colourmap floor.
-                    disp[make_masks.mask_boundary(cont)] = 1.0
                 im = ax.imshow(disp, cmap=DISPLAY_CMAP, extent=ext)
+                if cont is not None:
+                    # Vector outline on the pixel boundary (black on a white halo, the
+                    # Scribbler convention -- the blanked interior is inferno-dark), NOT a
+                    # pixel burn: point-width at every plate scale (2026-12-18).
+                    ax.contour(cont.astype(float), levels=[0.5], colors='white',
+                               linewidths=2.0, alpha=0.7, extent=ext, origin='upper')
+                    ax.contour(cont.astype(float), levels=[0.5], colors='black',
+                               linewidths=0.9, extent=ext, origin='upper')
             elif view == 'isophote-subtracted (smoothed)':
                 dp = b['deflector']
                 res, vmax_div = isophote_model.isophote_display(

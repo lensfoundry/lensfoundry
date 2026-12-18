@@ -222,6 +222,16 @@ on an invisible near-zero-height gridspec title row whose title `tight_layout` m
 exactly — a suptitle plus a hand-estimated rect always drifted between the 12.6″ PNG and the
 screen-capped GUI window.
 
+**Unreleased (2026-12-18): mask outlines are thin vector contours, not pixel burns.**
+The contaminant-mask outline in `make_band_overview` was a burned-in black pixel ring on the
+mask's inner boundary plus a white halo ring on the KEPT pixels outside it — at the native
+WFPC2 (0.0996″) and WFC3/IR (0.1283″) scales that covered ~0.2″ of signal per mask and read
+as a chunky band. The outline is now a two-stroke contour at the pixel boundary (white 2.0 pt
+at alpha 0.7 under black 0.9 pt), point-width at every plate scale — the Scribbler proposal
+outline's own convention. Same change in `make_positions`' as-observed panel (was a burn of
+the inner boundary to the stretch top; its isophote panel already used a contour). The
+Scribbler's own proposal contour and `make_arc_masks`' dashed contour were already vector.
+
 ## Conventions (settled — do not reopen)
 
 - **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not

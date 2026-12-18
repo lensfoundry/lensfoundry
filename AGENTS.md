@@ -222,6 +222,31 @@ on an invisible near-zero-height gridspec title row whose title `tight_layout` m
 exactly — a suptitle plus a hand-estimated rect always drifted between the 12.6″ PNG and the
 screen-capped GUI window.
 
+**Unreleased (2026-12-19): the GUI stack is de-pyauto'd — `lensfoundry.gui`.**
+The Scribbler, its display helpers and the dataset-subplot renderer are vendored into the
+core as the `lensfoundry.gui` subpackage, and `autolens` is dropped from the dependencies
+(it also leaves both satellites' pyprojects). Motivation: the mask GUI is a hand-work tool
+of these repos, and every improvement (the contour outlines, the erase-wins overlap rule
+below) had to wait on an upstream release cycle; the vendored Scribbler carries both from
+day one. What moved: `gui/scribbler.py` (from PyAutoGalaxy, adapted to plain numpy arrays
+with explicit `pixel_scales`/`origin`, erase strokes always painting above add strokes and
+a once-only close warning naming any add/erase overlap), `gui/display_util.py`
+(radial_median_subtract / mask_boundary / arcsinh_stretch / composite+fold_panels /
+mask_regridded_from), `gui/plot_utils.py` (norm_from / _resolve_colormap / imshow_origin,
+reading `display_look` instead of a PyAuto config), `gui/dataset_subplot.py` (the 3×3
+dataset QC figure reimplemented in matplotlib, reproducing the autolens look — verified
+panel-by-panel against the old renderer, S/N colorbar included; S/N clips negatives to
+zero, and the panels are zoomed around the unmasked bbox with a 1-px zero-padded buffer as
+the old config's zoom_around_mask did), and `positions_io.py` (the autoconf JSON schema
+serialised locally, byte-identical to `al.output_to_json` — verified on single-set,
+multi-set and empty cases; all 303 tracked positions files parse). make_masks /
+make_arc_masks / make_positions now read and write FITS with astropy directly (the mask
+FITS keeps its float64 + PIXSCAY/PIXSCAX/ORIGINY/ORIGINX/EXTNAME format). The make_masks
+cyan-recolour loop is dropped (the vendored Scribbler's overlay is already a cyan contour),
+and make_arc_masks' contaminant overlay is no longer inverted (the contour outlines the
+True region, where the old scatter drew the unmasked edge). `--check-noise-map` is gone
+from make_dataset_subplots (the autolens Imaging check it gated no longer exists).
+
 **Unreleased (2026-12-18): mask outlines are thin vector contours, not pixel burns.**
 The contaminant-mask outline in `make_band_overview` was a burned-in black pixel ring on the
 mask's inner boundary plus a white halo ring on the KEPT pixels outside it — at the native

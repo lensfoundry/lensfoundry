@@ -81,7 +81,6 @@ Usage:
 import argparse
 import os
 import sys
-import warnings
 
 import numpy as np
 from astropy.io import fits
@@ -89,12 +88,6 @@ from astropy.wcs import WCS
 from matplotlib import pyplot as plt
 from matplotlib import patheffects
 from matplotlib.ticker import MaxNLocator
-
-# autonerves prints a workspace-version-mismatch UserWarning on import in this repo -- see
-# make_masks.py; silence it so it doesn't repeat per lens.
-warnings.filterwarnings('ignore', category=UserWarning, module='autonerves')
-
-import autolens as al
 
 from lensfoundry import info_json
 from lensfoundry import isophote_model
@@ -339,7 +332,7 @@ def save_overlay_png(sci_native, pixel_scales, sets, out_path,
                                                 vmax_percent=vmax_percent, asinh_a=asinh_a,
                                                 exclude=cont if cont.any() else None,
                                                 vmax_value=vmax_value)
-            ax.imshow(np.asarray(disp.native), cmap=DISPLAY_CMAP, extent=ext)
+            ax.imshow(np.asarray(disp), cmap=DISPLAY_CMAP, extent=ext)
         else:
             res, vmax_div = sub
             disp = np.array(res, dtype=float)
@@ -379,10 +372,9 @@ def load_band_panel_info(lens, filt, stamp_dir, drizzle_pass, display, hide_mask
     sci_path = stamp_paths.find_stamp(stamp_dir, prefix, 'sci')
     hdr = fits.getheader(sci_path)
     ps = make_masks.pixel_scale_from_header(hdr)
-    sci_native = al.Array2D.from_fits(file_path=sci_path, pixel_scales=ps).native
+    sci_native = fits.getdata(sci_path)
     noise_path = stamp_paths.find_stamp(stamp_dir, prefix, 'noise')
-    noise = (np.asarray(al.Array2D.from_fits(file_path=noise_path,
-                                             pixel_scales=ps).native, dtype=float)
+    noise = (np.asarray(fits.getdata(noise_path), dtype=float)
              if noise_path else None)
     psf_path = os.path.join(stamp_dir, 'psf.fits')
     psf = (np.nan_to_num(np.asarray(fits.getdata(psf_path), dtype=float))
@@ -432,7 +424,7 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
     PANELS ARE REAL AXES HERE, NOT A COMPOSITED ARRAY -- the opposite of the Scribbler, and
     deliberately. The Scribbler reads one array back, so there the panels are hstacked into a
     single image and the scribble folded up afterwards (al.Scribbler does that itself now:
-    `autogalaxy.gui.display_util.composite_panels` / `fold_panels`).
+    `lensfoundry.gui.display_util.composite_panels` / `fold_panels`).
     A click carries only `event.xdata/ydata`, so it needs no folding at all if every
     panel is its own axes over that band's arcsec extent: a double-click anywhere already
     carries panel-local sky coordinates and is snapped on that band's flux there.
@@ -543,7 +535,7 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
                 disp = np.asarray(make_masks.stretched_display(
                     base, b['ps'], stretch=stretch, vmin_percent=vmin_percent,
                     vmax_percent=vmax_percent, asinh_a=asinh_a, exclude=exclude,
-                    vmax_value=vmax_value).native)
+                    vmax_value=vmax_value))
                 im = ax.imshow(disp, cmap=DISPLAY_CMAP, extent=ext)
                 if cont is not None:
                     # Vector outline on the pixel boundary (black on a white halo, the
@@ -571,7 +563,7 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
                 disp = np.asarray(make_masks.stretched_display(
                     make_masks.radial_median_subtract(base, exclude=exclude), b['ps'],
                     stretch=stretch, vmin_percent=vmin_percent, vmax_percent=vmax_percent,
-                    asinh_a=asinh_a).native)
+                    asinh_a=asinh_a))
                 im = ax.imshow(disp, cmap=DISPLAY_CMAP, extent=ext)
             cb = fig.colorbar(im, ax=ax, fraction=0.046)
             cb.locator = MaxNLocator(4)
@@ -819,7 +811,7 @@ def rebuild_overlays(lens, filt_dirs, drizzle_pass, stretch, vmin_percent,
         sets = positions_io.read_sets(json_path)
         sci_path = stamp_paths.find_stamp(stamp_dir, prefix, 'sci')
         ps = make_masks.pixel_scale_from_header(fits.getheader(sci_path))
-        sci_native = al.Array2D.from_fits(file_path=sci_path, pixel_scales=ps).native
+        sci_native = fits.getdata(sci_path)
         out_png = os.path.join(stamp_dir, f'{prefix}_positions.png')
         save_overlay_png(sci_native, ps, sets, out_png, stretch=stretch,
                          vmin_percent=vmin_percent, vmax_percent=vmax_percent,
@@ -886,7 +878,7 @@ def rebroadcast(lens, filt_dirs, sample, drizzle_pass, stretch, vmin_percent,
         if os.path.exists(json_path):
             old = positions_io.flatten(positions_io.read_sets(json_path))
         positions_io.write_sets(new_sets, json_path)
-        band_native = al.Array2D.from_fits(file_path=band_sci, pixel_scales=band_ps).native
+        band_native = fits.getdata(band_sci)
         save_overlay_png(band_native, band_ps, new_sets,
                          os.path.join(stamp_dir, f'{prefix}_positions.png'),
                          stretch=stretch, vmin_percent=vmin_percent,

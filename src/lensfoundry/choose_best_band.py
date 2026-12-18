@@ -16,10 +16,10 @@ resolution), but the measurement is only a guide -- it is biased toward the red 
 compact lenses, where lens light leaks into the ring annulus. This makes the choice the
 reviewer's.
 
-For each lens it opens the band overview (make_band_overview.build_figure: every band as S/N on
-ONE stretch shared by all bands, so the bands can be compared by eye; full stamp, zoom,
-own-stretch zoom, isophote-subtracted zoom), with each band's measured arc S/N and score under
-its name and the current choice outlined.
+For each lens it opens the band overview (make_band_overview.build_figure: every band as S/N;
+the full stamp and zoom on each band's OWN stretch, a second zoom on ONE stretch shared by all
+bands so the bands can be compared by eye, and the isophote-subtracted zoom), with each band's
+measured arc S/N and score under its name and the current choice outlined.
   * click a band's column, or press 1-N (bands in wavelength order), to select it;
   * Enter accepts the selection: if it IS the measured suggestion, the record stays
     `arc_snr`-sourced and is marked `reviewed` (choose_primary_band.set_reviewed); if it is a
@@ -68,6 +68,30 @@ def choose(sample, lens):
     if fig is None:
         plt.close('all')
         return 'skip', None
+    # Cap the window at ~90% of the screen: at 4 rows the figure is ~13" tall, over the screen
+    # (2026-12-18). CoreGraphics, NOT a Tk probe -- the default backend here is macosx, whose
+    # manager has no Tk window (AttributeError -> cap silently off -> oversized GUI), a probe
+    # figure survives plt.close as a blank 'Figure 1', and a standalone tkinter.Tk() root
+    # leaves a stray 'tk' window (all seen in make_positions.py, 2026-11-24).
+    try:
+        if sys.platform == 'darwin':
+            import ctypes
+            cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+
+            class _CGRect(ctypes.Structure):
+                _fields_ = [('x', ctypes.c_double), ('y', ctypes.c_double),
+                            ('w', ctypes.c_double), ('h', ctypes.c_double)]
+
+            cg.CGDisplayBounds.restype = _CGRect
+            cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+            bnds = cg.CGDisplayBounds(cg.CGMainDisplayID())
+            dpi = float(plt.rcParams['figure.dpi'])
+            w_in, h_in = fig.get_size_inches()
+            scale = min(1.0, 0.92 * bnds.w / (w_in * dpi), 0.86 * bnds.h / (h_in * dpi))
+            if scale < 1.0:
+                fig.set_size_inches(w_in * scale, h_in * scale)
+    except Exception:
+        pass
     filts, axes = info['filts'], info['axes']
     state = dict(sel=current if current in filts else (suggested or filts[-1]),
                  action='skip')
@@ -91,7 +115,7 @@ def choose(sample, lens):
                                f'click a column or press 1-{len(filts)}; Enter accepts, n skips, q quits')
         fig.canvas.draw_idle()
 
-    fig.tight_layout(rect=(0, 0.055, 1, 0.90))         # room for the two instruction lines
+    fig.tight_layout(rect=(0, 0.055, 1, 1))            # room for the two instruction lines
     fig.text(0.5, 0.008, '', ha='center', va='bottom', fontsize=10, color=PICK, weight='bold')
 
     def onclick(event):

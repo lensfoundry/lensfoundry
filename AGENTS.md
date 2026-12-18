@@ -210,13 +210,17 @@ stays 0.06 — the star-selection gates were tuned on the 0.06″ grid and the
 reference-to-actual rescale (2026-12-18, `resolve_params`) is what adapts them to the
 native products.
 
-**Unreleased (2026-12-18): the band overview gains an own-stretch zoom row.**
-`make_band_overview` is now 4 rows: full stamp and zoom keep the ONE stretch shared by
-every band, the new row 3 repeats the zoom on each band's OWN stretch
-(`display_look.norm` over the zoom's pixels, per-band colourbars at min-med-max), and the
-isophote-residual row moves to row 4. On a deep lens the shared stretch pins a faint
-band's zoom core near the floor; the own-stretch row is where that band's morphology can
-be read. `choose_best_band`'s paint/click loops cover all four rows.
+**Unreleased (2026-12-18): the band overview gains own-stretch rows.**
+`make_band_overview` is now 4 rows: the full stamp and zoom on each band's OWN stretch
+(`display_look.norm` over the panel's pixels, per-band min-med-max colourbars — on a deep
+lens a shared stretch pins a faint band's zoom core near the floor, and these rows are where
+that band's morphology can be read), a second zoom on the ONE stretch shared by every band
+(the direct comparison the best-band choice is made from), and the isophote-residual row.
+`choose_best_band`'s paint/click loops cover all four rows, its window is screen-capped
+(CoreGraphics, as `make_positions` — the 4-row figure is ~13″ tall), and the header text sits
+on an invisible near-zero-height gridspec title row whose title `tight_layout` measures
+exactly — a suptitle plus a hand-estimated rect always drifted between the 12.6″ PNG and the
+screen-capped GUI window.
 
 ## Conventions (settled — do not reopen)
 

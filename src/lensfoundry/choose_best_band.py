@@ -18,8 +18,8 @@ reviewer's.
 
 For each lens it opens the band overview (make_band_overview.build_figure: every band as S/N on
 ONE stretch shared by all bands, so the bands can be compared by eye; full stamp, zoom,
-isophote-subtracted zoom), with each band's measured arc S/N and score under its name and the
-current choice outlined.
+own-stretch zoom, isophote-subtracted zoom), with each band's measured arc S/N and score under
+its name and the current choice outlined.
   * click a band's column, or press 1-N (bands in wavelength order), to select it;
   * Enter accepts the selection: if it IS the measured suggestion, the record stays
     `arc_snr`-sourced and is marked `reviewed` (choose_primary_band.set_reviewed); if it is a
@@ -81,7 +81,7 @@ def choose(sample, lens):
     def paint():
         for j, f in enumerate(filts):
             on = f == state['sel']
-            for i in range(3):
+            for i in range(4):
                 for sp in axes[i][j].spines.values():
                     sp.set_edgecolor(PICK if on else 'black')
                     sp.set_linewidth(3.5 if on else 0.8)
@@ -96,7 +96,7 @@ def choose(sample, lens):
 
     def onclick(event):
         for j in range(len(filts)):
-            if any(event.inaxes is axes[i][j] for i in range(3)):
+            if any(event.inaxes is axes[i][j] for i in range(4)):
                 state['sel'] = filts[j]
                 paint()
 

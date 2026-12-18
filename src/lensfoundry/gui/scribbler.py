@@ -2,6 +2,10 @@
 The mask-drawing GUI, vendored 2026-12-19 from PyAutoGalaxy's
 `autogalaxy.gui.scribbler` (the de-pyauto of the lensfoundry GUI stack).
 
+Ported and modified from PyAutoLens / PyAutoGalaxy, © James Nightingale,
+Richard Hayes and contributors, MIT License (Nightingale et al. 2021, JOSS
+6(58), 2825); see the README's Credit section.
+
 Behaviour is the upstream tool's, including the thin contour mask/proposal
 outlines and the erase-wins overlap rule with the close warning. Two deliberate
 adaptations: the image is a PLAIN numpy array, with the grid geometry passed as

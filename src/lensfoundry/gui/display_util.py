@@ -2,7 +2,10 @@
 Display-side helpers for the mask-drawing GUIs.
 
 Vendored 2026-12-19 from PyAutoGalaxy's `autogalaxy.gui.display_util` (the
-de-pyauto of the GUI stack): the only change is that
+de-pyauto of the GUI stack) — ported and modified from PyAutoLens /
+PyAutoGalaxy, © James Nightingale, Richard Hayes and contributors, MIT
+License (Nightingale et al. 2021, JOSS 6(58), 2825); see the README's Credit
+section. The only change is that
 `aa.util.geometry.convert_pixel_scales_2d` is inlined as `_pixel_scales_2d` and
 the `aa.Mask2D` wrapper `mask_2d_regridded_from` is dropped (lensfoundry
 reprojects masks through the stamps' WCS with `make_masks.reproject_mask_bool`,

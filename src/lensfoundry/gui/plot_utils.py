@@ -4,7 +4,10 @@
 lookups inlined (the log10 floor is the same 1.0e-4 the autonerves default
 carries); `_resolve_colormap` and `imshow_origin` take the repo's own look from
 `lensfoundry.display_look` instead of a PyAuto config. Vendored 2026-12-19 when
-the GUI stack was de-pyauto'd; behaviour is unchanged.
+the GUI stack was de-pyauto'd — ported and modified from PyAutoLens /
+PyAutoGalaxy, © James Nightingale, Richard Hayes and contributors, MIT License
+(Nightingale et al. 2021, JOSS 6(58), 2825); see the README's Credit section.
+Behaviour is unchanged.
 """
 
 import numpy as np

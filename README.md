@@ -41,3 +41,11 @@ uv run python -m lensfoundry.make_colour_index                 # colour-index ma
 If you use this package, please credit the repository and **Samuel C. Lange (The Chinese
 University of Hong Kong)**. MIT License (the data products of the satellite repos are
 CC BY 4.0 — see their own records).
+
+Parts of the GUI stack — the mask-drawing `Scribbler` and its display helpers in
+`lensfoundry.gui` — were ported and modified from
+[PyAutoLens](https://github.com/PyAutoLabs/PyAutoLens) (the `autogalaxy.gui` modules of
+[PyAutoGalaxy](https://github.com/PyAutoLabs/PyAutoGalaxy), © James Nightingale,
+Richard Hayes and contributors, MIT License; Nightingale et al. 2021, JOSS 6(58), 2825).
+The positions JSON I/O reads and writes the autoconf serialization schema those projects
+use.

@@ -175,6 +175,20 @@ a re-cut can keep the stamp centre while moving the grid under pixel-pinned mask
 consumer checking only array shapes could not see it. The HST satellite backfilled all
 existing masks/records (`scripts/backfill_grid_provenance.py` there).
 
+**Unreleased (2026-12-19): noise-ACF usage headers, and ACFWSG on the noise map.**
+`make_noise_acf` kernels now carry a COMMENT block spelling out the double-counting
+trap (the kernel together with the NOISECOR-carrying noise map as shipped counts the
+correlation twice; sigma comes out 10–18% too high), and ACFWSG is also copied onto
+the stamp noise map's own header with its COMMENT: the map is the effective sigma for
+extended residuals in a white likelihood, the per-pixel sigma for a correlated
+likelihood with the kernel is map × ACFWSG (a fit to the noise level then gives
+~ACFWSG² χ² per pixel, not 1). `add_comment_block` is idempotent (marker-substring
+guard) so re-runs and backfills never duplicate the block. The HST satellite's
+`scripts/rescale_noise_factor.py` recomputes ACFWSG from the sibling kernel's ACFC0 on
+every in-place NOISECOR rescale, in both headers, so the two files cannot drift apart;
+its `scripts/backfill_acfwsg.py` extended to the comments + noise-map cards and re-run
+over all 303 kernels/maps (header-only).
+
 **Unreleased (2026-12-12): the noise-ACF kernel becomes a product.** New entry point
 `make_noise_acf` writes `stamp<S>_noise_acf.fits` per stamp: the sigma-normalised
 blank-sky 2D ACF, floor-subtracted (Chebyshev annulus 0.35–0.60″), normalised

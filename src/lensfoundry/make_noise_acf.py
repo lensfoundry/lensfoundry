@@ -13,6 +13,10 @@ the full noise covariance; the raw C(0) and the subtracted floor are in the head
 NOISECOR is the whitening gain: the per-pixel sigma of the whitened map is
 noise_map x ACFWSG (the ACF was measured against the pre-NOISECOR noise, so the
 map's NOISECOR inflation must be divided back out before the C(0) gain is applied).
+ACFWSG is copied onto the stamp noise map's own header too, and both files carry a
+COMMENT block warning against counting the correlation twice (kernel + the
+NOISECOR-inflated map as shipped: sigma 10-18% too high) -- the white route uses the
+map alone, the correlated route the kernel with map x ACFWSG.
 
 --source mosaic (default): the measure_corr_factor region -- the stamp's own mosaic
 (same pass, same reduction), +-30" about the stamp centre minus 6" around the lens,
@@ -74,6 +78,58 @@ MIN_PATCHES = 8                  # fewer -> fall back to the whole-region kernel
 SENTINEL = 1.0e7                 # noise maps mark excluded pixels at 1e8
 MIN_USABLE = 900                 # refuse to measure on less sky than this
 MASK_DILATE = 2                  # px the contaminant mask is dilated by
+
+# Usage text shipped in the FITS headers (2026-12-19, at the modelling side's request:
+# a user who whitens with this kernel while keeping the noise map as shipped counts the
+# correlation twice -- NOISECOR is derived from this same kernel and is already in the
+# map -- and gets a sigma 10-18% too high). Single source: the backfill script imports
+# these constants.
+KERNEL_WSG_CARD = 'whitened sigma = noise map x ACFWSG'
+NOISEMAP_WSG_CARD = 'per-pixel sigma = this map x ACFWSG (noise_acf)'
+# Each line <= 68 chars: astropy wraps longer COMMENT values mid-word onto
+# continuation cards, which reads badly in the header.
+KERNEL_USAGE_COMMENT = (
+    'Blank-sky noise autocorrelation of this stamp, K(0) = 1,',
+    'floor-subtracted. The stamp noise map already includes NOISECOR,',
+    'the white-noise stand-in for this correlation. Use EITHER the noise',
+    'map alone (white likelihood) OR this kernel with the per-pixel sigma',
+    'noise_map * ACFWSG. Never the kernel with the noise map as is: that',
+    'counts the correlation twice (sigma 10-18% too high).',
+)
+NOISE_MAP_USAGE_COMMENT = (
+    'This map is the effective sigma for extended residuals in a white',
+    'likelihood (NOISECOR included), not the per-pixel sigma. A',
+    'correlated likelihood with the noise_acf kernel uses the per-pixel',
+    'sigma = this map x ACFWSG; a fit to the noise level gives',
+    '~ACFWSG^2 chi-squared per pixel, not 1.',
+)
+
+
+def add_comment_block(hdr, lines, marker):
+    """Append COMMENT cards unless the marker line is already present (idempotent)."""
+    existing = hdr.get('COMMENT', [])
+    if isinstance(existing, str):
+        existing = [existing]
+    if any(marker in str(c) for c in existing):
+        return False
+    for line in lines:
+        hdr['COMMENT'] = line
+    return True
+
+
+def propagate_wsg_to_noise_map(noise_path, wsg):
+    """Copy ACFWSG onto the stamp noise map: the map alone serves the white likelihood,
+    map x ACFWSG the correlated one (see NOISE_MAP_USAGE_COMMENT). Called by both
+    measure routes and by rescale_noise_factor (a NOISECOR change moves ACFWSG)."""
+    if not os.path.exists(noise_path):
+        print(f'WARNING: no noise map beside the kernel, ACFWSG not copied: {noise_path}')
+        return
+    with fits.open(noise_path, mode='update') as h:
+        hdr = h[0].header
+        hdr['ACFWSG'] = (wsg, NOISEMAP_WSG_CARD)
+        add_comment_block(hdr, NOISE_MAP_USAGE_COMMENT,
+                          'effective sigma for extended residuals')
+        h.flush()
 CLEAN_BIN_ARCSEC = 0.5           # annulus width of the adaptive-radius scan
 CLEAN_STD = 0.70                 # an annulus is clean when its std(u) is below this
                                  # (clean drizzle sky reads ~0.55-0.68; J0044's
@@ -213,6 +269,7 @@ def write_kernel(stamp, kernel, cards):
     hdr = fits.Header()
     for key, (val, comment) in cards.items():
         hdr[key] = (val, comment)
+    add_comment_block(hdr, KERNEL_USAGE_COMMENT, 'white-noise stand-in')
     hdr['DATE'] = (datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'), 'UTC')
     out_path = os.path.join(os.path.dirname(stamp), f'{prefix}_noise_acf.fits')
     fits.writeto(out_path, kernel, hdr, overwrite=True)
@@ -268,6 +325,8 @@ def measure_mosaic(sample, lens, filt, stamp, lens_r, half):
     patch_median = t is not None
     if not patch_median:
         t = kernel_tail(img, np.sqrt(var), usable, scale, pixfrac, native)
+    noisecor = float(nh.get('NOISECOR', 1.0))
+    wsg = round(t['c0'] ** 0.5 / noisecor, 6)
     cards = dict(
         SAMPLE=(sample, 'sample'), LENS=(lens, 'lens'), FILT=(filt, 'band dir'),
         VARIANT=(variant or 'canonical', 'reduction variant'),
@@ -276,15 +335,14 @@ def measure_mosaic(sample, lens, filt, stamp, lens_r, half):
         ACFREG=(f'+/-{half:g}" r>{lens_r:g}"', 'sky region'),
         SCALE=(round(scale, 6), 'arcsec/px'),
         NOISEK=(k, 'of the noise map'),
-        NOISECOR=(float(nh.get('NOISECOR', 1.0)), 'of the noise map'),
+        NOISECOR=(noisecor, 'of the noise map'),
         PIXFRAC=(pixfrac, 'drizzle pixfrac'),
         NATIVE=(native, 'native det scale arcsec'),
         ACFPIX=(round(scale, 6), 'arcsec per kernel px'),
         ACFL=(t['lag'], 'kernel half-size px'),
         ACFC0=(round(t['c0'], 6), 'raw ACF at lag 0'),
         ACFFLOOR=(round(t['floor'], 8), 'subtracted floor'),
-        ACFWSG=(round(t['c0'] ** 0.5 / float(nh.get('NOISECOR', 1.0)), 6),
-                'whitened sigma = noise map x ACFWSG'),
+        ACFWSG=(wsg, KERNEL_WSG_CARD),
         ACFANN1=(FLOOR_ANNULUS_ARCSEC[0], 'floor annulus in arcsec'),
         ACFANN2=(FLOOR_ANNULUS_ARCSEC[1], 'floor annulus out arcsec'),
         ACFRWIN=(round(t['r_win'], 4), 'R_sub at drizzle window'),
@@ -297,9 +355,10 @@ def measure_mosaic(sample, lens, filt, stamp, lens_r, half):
         ACFSTALE=(int(stale), 'mosaic != stamp'),
     )
     name = write_kernel(stamp, t['kernel'], cards)
+    propagate_wsg_to_noise_map(noise_path, wsg)
     return dict(kernel=name, source='mosaic', scale=scale, lag=t['lag'], c0=t['c0'],
                 floor=t['floor'], r_win=t['r_win'],
-                noisecor=float(nh.get('NOISECOR', 1.0)), n_usable=n_usable,
+                noisecor=noisecor, n_usable=n_usable,
                 stale=bool(stale), variant=variant or 'canonical',
                 n_patch=t.get('n_patch', 0))
 
@@ -353,6 +412,8 @@ def measure_stamp(sample, lens, filt, stamp, lens_r):
     pixfrac = float(nh.get('D001PIXF', sh.get('D001PIXF', 1.0)))
     native = float(nh.get('D001ISCL', sh.get('D001ISCL', scale)))
     t = kernel_tail(img, noise, usable, scale, pixfrac, native)
+    noisecor = float(nh.get('NOISECOR', 1.0))
+    wsg = round(t['c0'] ** 0.5 / noisecor, 6)
     cards = dict(
         SAMPLE=(sample, 'sample'), LENS=(lens, 'lens'), FILT=(filt, 'band dir'),
         VARIANT=(variant or 'canonical', 'reduction variant'),
@@ -361,15 +422,14 @@ def measure_stamp(sample, lens, filt, stamp, lens_r):
         ACFREG=(f'stamp r>{r_clean:g}"', 'sky region'),
         SCALE=(round(scale, 6), 'arcsec/px'),
         NOISEK=(float(nh.get('NOISEK', 1.0)), 'of the noise map'),
-        NOISECOR=(float(nh.get('NOISECOR', 1.0)), 'of the noise map'),
+        NOISECOR=(noisecor, 'of the noise map'),
         PIXFRAC=(pixfrac, 'drizzle pixfrac'),
         NATIVE=(native, 'native det scale arcsec'),
         ACFPIX=(round(scale, 6), 'arcsec per kernel px'),
         ACFL=(t['lag'], 'kernel half-size px'),
         ACFC0=(round(t['c0'], 6), 'raw ACF at lag 0'),
         ACFFLOOR=(round(t['floor'], 8), 'subtracted floor'),
-        ACFWSG=(round(t['c0'] ** 0.5 / float(nh.get('NOISECOR', 1.0)), 6),
-                'whitened sigma = noise map x ACFWSG'),
+        ACFWSG=(wsg, KERNEL_WSG_CARD),
         ACFANN1=(FLOOR_ANNULUS_ARCSEC[0], 'floor annulus in arcsec'),
         ACFANN2=(FLOOR_ANNULUS_ARCSEC[1], 'floor annulus out arcsec'),
         ACFRWIN=(round(t['r_win'], 4), 'R_sub at drizzle window'),
@@ -383,9 +443,10 @@ def measure_stamp(sample, lens, filt, stamp, lens_r):
         ACFSRCM=(n_src, 'source-mask px (-1 n/a)'),
     )
     name = write_kernel(stamp, t['kernel'], cards)
+    propagate_wsg_to_noise_map(noise_path, wsg)
     return dict(kernel=name, source='stamp', scale=scale, lag=t['lag'], c0=t['c0'],
                 floor=t['floor'], r_win=t['r_win'],
-                noisecor=float(nh.get('NOISECOR', 1.0)), n_usable=n_usable,
+                noisecor=noisecor, n_usable=n_usable,
                 mask=mask_used, r_clean=r_clean, isophote=bool(iso_applied),
                 variant=variant or 'canonical')
 

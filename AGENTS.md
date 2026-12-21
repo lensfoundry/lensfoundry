@@ -298,3 +298,9 @@ Scribbler's own proposal contour and `make_arc_masks`' dashed contour were alrea
 - Verification bar: imports + profile resolution from BOTH checkouts, and parity checks
   against the repo versions (discovery lists, pixel-identical renders) before each
   commit.
+- **`software_changelog.md` is the software-side history (2026-12-22).** Tracked at the
+  repo root, newest first, at the level of the philosophical changes — the design
+  decisions and what they mean for the satellites, not every line. On every release:
+  add its entry at the top. (The core has no Zenodo record; the satellites mirror the
+  cumulative changelog into their software records' descriptions — see their
+  AGENTS.md.)

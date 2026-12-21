@@ -9,7 +9,7 @@ JWST's disk-glob fallback with channel ordering is the better mechanism"):
   declares none). `f606W` (a split lens's primary, longer-exptime visit for
   J0728+3835/J0822+2652, or the only visit for every other WFPC2 lens) always wins over
   `f606W_visit2` (its shorter second visit). WFPC2 F606W and ACS F555W were merged into
-  one group (`f606W_f555W`) until 2026-11-26, when Sam split them; gallery's WFC3/UVIS
+  one group (`f606W_f555W`) until 2026-11-26, when they were split; gallery's WFC3/UVIS
   filters never merge.
 - The FALLBACK (a sample with no declared table, e.g. HST's dinos/sl2s, or a new filter
   added later) is the JWST mechanism: one singleton group per filter directory found on

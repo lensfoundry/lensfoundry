@@ -81,7 +81,6 @@ Usage:
 import argparse
 import os
 import sys
-import warnings
 
 import numpy as np
 from astropy.io import fits
@@ -89,12 +88,6 @@ from astropy.wcs import WCS
 from matplotlib import pyplot as plt
 from matplotlib import patheffects
 from matplotlib.ticker import MaxNLocator
-
-# autonerves prints a workspace-version-mismatch UserWarning on import in this repo -- see
-# make_masks.py; silence it so it doesn't repeat per lens.
-warnings.filterwarnings('ignore', category=UserWarning, module='autonerves')
-
-import autolens as al
 
 from lensfoundry import info_json
 from lensfoundry import isophote_model
@@ -339,7 +332,7 @@ def save_overlay_png(sci_native, pixel_scales, sets, out_path,
                                                 vmax_percent=vmax_percent, asinh_a=asinh_a,
                                                 exclude=cont if cont.any() else None,
                                                 vmax_value=vmax_value)
-            ax.imshow(np.asarray(disp.native), cmap=DISPLAY_CMAP, extent=ext)
+            ax.imshow(np.asarray(disp), cmap=DISPLAY_CMAP, extent=ext)
         else:
             res, vmax_div = sub
             disp = np.array(res, dtype=float)
@@ -379,10 +372,9 @@ def load_band_panel_info(lens, filt, stamp_dir, drizzle_pass, display, hide_mask
     sci_path = stamp_paths.find_stamp(stamp_dir, prefix, 'sci')
     hdr = fits.getheader(sci_path)
     ps = make_masks.pixel_scale_from_header(hdr)
-    sci_native = al.Array2D.from_fits(file_path=sci_path, pixel_scales=ps).native
+    sci_native = fits.getdata(sci_path)
     noise_path = stamp_paths.find_stamp(stamp_dir, prefix, 'noise')
-    noise = (np.asarray(al.Array2D.from_fits(file_path=noise_path,
-                                             pixel_scales=ps).native, dtype=float)
+    noise = (np.asarray(fits.getdata(noise_path), dtype=float)
              if noise_path else None)
     psf_path = os.path.join(stamp_dir, 'psf.fits')
     psf = (np.nan_to_num(np.asarray(fits.getdata(psf_path), dtype=float))
@@ -432,7 +424,7 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
     PANELS ARE REAL AXES HERE, NOT A COMPOSITED ARRAY -- the opposite of the Scribbler, and
     deliberately. The Scribbler reads one array back, so there the panels are hstacked into a
     single image and the scribble folded up afterwards (al.Scribbler does that itself now:
-    `autogalaxy.gui.display_util.composite_panels` / `fold_panels`).
+    `lensfoundry.gui.display_util.composite_panels` / `fold_panels`).
     A click carries only `event.xdata/ydata`, so it needs no folding at all if every
     panel is its own axes over that band's arcsec extent: a double-click anywhere already
     carries panel-local sky coordinates and is snapped on that band's flux there.
@@ -487,8 +479,8 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
     show_colour = colour and len(bands) >= 2
     col0 = 1 if show_colour else 0
     n_cols = len(bands) + col0
-    # Cap the window at ~90% of the screen (Sam was having to resize every window,
-    # 2026-11-17): a 4-band, 2-row grid at 6"/panel is 24"x13" before the colourbars.
+    # Cap the window at ~90% of the screen (decided 2026-11-17 after every window
+    # needed resizing): a 4-band, 2-row grid at 6"/panel is 24"x13" before the colourbars.
     # The screen size comes from CoreGraphics (logical points = the pixels a figure window
     # is sized in). Do NOT probe via Tk: the default backend here is macosx, whose manager
     # has no Tk window (AttributeError -> the except leaves the cap off -> oversized GUI),
@@ -543,12 +535,16 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
                 disp = np.asarray(make_masks.stretched_display(
                     base, b['ps'], stretch=stretch, vmin_percent=vmin_percent,
                     vmax_percent=vmax_percent, asinh_a=asinh_a, exclude=exclude,
-                    vmax_value=vmax_value).native)
-                if cont is not None:
-                    # Outline ON the masked pixels (mask_boundary is an INNER boundary), so
-                    # the outline survives the interior being blanked to the colourmap floor.
-                    disp[make_masks.mask_boundary(cont)] = 1.0
+                    vmax_value=vmax_value))
                 im = ax.imshow(disp, cmap=DISPLAY_CMAP, extent=ext)
+                if cont is not None:
+                    # Vector outline on the pixel boundary (black on a white halo, the
+                    # Scribbler convention -- the blanked interior is inferno-dark), NOT a
+                    # pixel burn: point-width at every plate scale (2026-12-18).
+                    ax.contour(cont.astype(float), levels=[0.5], colors='white',
+                               linewidths=2.0, alpha=0.7, extent=ext, origin='upper')
+                    ax.contour(cont.astype(float), levels=[0.5], colors='black',
+                               linewidths=0.9, extent=ext, origin='upper')
             elif view == 'isophote-subtracted (smoothed)':
                 dp = b['deflector']
                 res, vmax_div = isophote_model.isophote_display(
@@ -567,7 +563,7 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
                 disp = np.asarray(make_masks.stretched_display(
                     make_masks.radial_median_subtract(base, exclude=exclude), b['ps'],
                     stretch=stretch, vmin_percent=vmin_percent, vmax_percent=vmax_percent,
-                    asinh_a=asinh_a).native)
+                    asinh_a=asinh_a))
                 im = ax.imshow(disp, cmap=DISPLAY_CMAP, extent=ext)
             cb = fig.colorbar(im, ax=ax, fraction=0.046)
             cb.locator = MaxNLocator(4)
@@ -777,9 +773,11 @@ def background_renders(sample, lenses, vmax_value=None):
     import subprocess
     import time
     plt.close('all')
-    here = os.path.dirname(os.path.abspath(__file__))
+    # launch by module, never by file path: running <pkgdir>/make_positions.py puts the
+    # package dir on sys.path, where profile.py shadows the stdlib profile module (any
+    # `import cProfile` downstream then explodes); `-m` prepends the cwd instead.
     py = shlex.quote(sys.executable)
-    steps = [f'{py} {shlex.quote(os.path.join(here, "make_positions.py"))} --sample {sample} '
+    steps = [f'{py} -m lensfoundry.make_positions --sample {sample} '
              f'--lens {shlex.quote(l)} --overlays-only'
              + (f' --vmax-value {vmax_value}' if vmax_value is not None else '') for l in lenses]
     log = os.path.join(ws_path, 'data', 'run_logs', f'positions_renders_{sample}_{time.strftime("%Y%m%d_%H%M%S")}.log')
@@ -813,7 +811,7 @@ def rebuild_overlays(lens, filt_dirs, drizzle_pass, stretch, vmin_percent,
         sets = positions_io.read_sets(json_path)
         sci_path = stamp_paths.find_stamp(stamp_dir, prefix, 'sci')
         ps = make_masks.pixel_scale_from_header(fits.getheader(sci_path))
-        sci_native = al.Array2D.from_fits(file_path=sci_path, pixel_scales=ps).native
+        sci_native = fits.getdata(sci_path)
         out_png = os.path.join(stamp_dir, f'{prefix}_positions.png')
         save_overlay_png(sci_native, ps, sets, out_png, stretch=stretch,
                          vmin_percent=vmin_percent, vmax_percent=vmax_percent,
@@ -880,7 +878,7 @@ def rebroadcast(lens, filt_dirs, sample, drizzle_pass, stretch, vmin_percent,
         if os.path.exists(json_path):
             old = positions_io.flatten(positions_io.read_sets(json_path))
         positions_io.write_sets(new_sets, json_path)
-        band_native = al.Array2D.from_fits(file_path=band_sci, pixel_scales=band_ps).native
+        band_native = fits.getdata(band_sci)
         save_overlay_png(band_native, band_ps, new_sets,
                          os.path.join(stamp_dir, f'{prefix}_positions.png'),
                          stretch=stretch, vmin_percent=vmin_percent,
@@ -926,7 +924,7 @@ def process_lens(lens, filt_dirs, sample, requested_filt, drizzle_pass, force,
 
     # Load the panels: every band with --all-bands, else the marked one. Columns are in
     # strict pivot-WAVELENGTH order with the marked band in place (tagged [stored] in its
-    # title) -- Sam's call over the old marked-band-first ordering (2026-11-24).
+    # title) -- decided 2026-11-24 over the old marked-band-first ordering.
     shown = sorted(filts, key=make_masks.band_pivot_wavelength) if all_bands else [display_filt]
     bands = []
     for filt in shown:
@@ -1078,6 +1076,10 @@ def process_lens(lens, filt_dirs, sample, requested_filt, drizzle_pass, force,
         # and the next froze the window ~20 s a lens. They are rebuilt from the JSONs just
         # written, in one detached process at the end of the run (background_renders).
         written.append({'filt': filt, 'prefix': prefix,
+                        # The grid this band's file was written on -- without it a band that
+                        # only ever received the broadcast has no grid record of its own
+                        # (the 2026-12-12 gate gap: 76 such bands).
+                        'grid': make_masks.grid_record(band_hdr),
                         'reprojection_shift_mas': round(shift_mas, 2),
                         'band_tie_mas': (None if not tie else tie['mas']),
                         'band_tie_px': (None if not tie or tie['mas'] is None
@@ -1104,6 +1106,10 @@ def process_lens(lens, filt_dirs, sample, requested_filt, drizzle_pass, force,
         'marked_prefix': display_prefix,
         'drizzle_pass': make_masks.stamp_pass_of(display_dir, display_prefix) or 'single',
         'pixel_scale_arcsec': round(pixel_scales, 6),
+        # The grid the positions were marked on (shape, scale, CRPIX/CRVAL, centre RA/Dec).
+        # A re-cut that keeps the centre but shifts the grid (the 2026-12-08 re-tie class)
+        # is detectable from this record; the analysis-side staging gate checks it.
+        'grid': make_masks.grid_record(marked_hdr),
         'snap_radius_px': search_box_size,
         'snap_moved_px_max': (round(max(moved)/pixel_scales, 2) if moved else None),
         'snap_moved_px_mean': (round(sum(moved)/len(moved)/pixel_scales, 2) if moved else None),

@@ -164,6 +164,121 @@ WFC3/UVIS `f438W` (0.4325 µm) — its absence raised `KeyError` in the GUIs' co
 every gallery lens with F438W. When the bluest band's deflector is undetected (gallery
 J0755+3445 F438W) the map steps to the next-bluest band.
 
+**v1.2.0 (2026-12-22): grid provenance on the hand-made products.** Contaminant and
+arc masks are now written with the science stamp's celestial WCS in their own header
+(`MASKGRID='SCI'`; `make_masks.stamp_grid_cards`, `make_masks.write_mask_fits`,
+`make_arc_masks.write_arc_mask`), and positions records gain a `grid` record (shape,
+pixel scale, CRPIX, CRVAL, stamp-centre RA/Dec; `make_masks.grid_record`) in
+`lens_positions.json` — both at record level (the marked band) and per `broadcast_to`
+entry, so a band that only ever received the broadcast has a verifiable grid of its own. Closes the blind spot behind the HST 2026-12-08 re-tie grid shift:
+a re-cut can keep the stamp centre while moving the grid under pixel-pinned masks, and a
+consumer checking only array shapes could not see it. The HST satellite backfilled all
+existing masks/records (`scripts/backfill_grid_provenance.py` there).
+
+**v1.2.0 (2026-12-22): the single-band formality primary-band record.**
+`choose_primary_band.record` fell through for a single-band lens with no θ_E (no measurable
+arc S/N) and no by-eye choice: no record at all, so consumers of `lens_primary_band.json`
+found nothing (HST J2302-0840). `record()` now writes `primary_band` = the lens's one band
+with `primary_band_source: "single_band"` (scores empty, measurable false). Lenses with no
+stamp directory are still skipped; multi-band resolution and measurable single-band records
+are unchanged (J1436-0000 verified byte-identical).
+
+**v1.2.0 (2026-12-22): noise-ACF usage headers, and ACFWSG on the noise map.**
+`make_noise_acf` kernels now carry a COMMENT block spelling out the double-counting
+trap (the kernel together with the NOISECOR-carrying noise map as shipped counts the
+correlation twice; sigma comes out 10–18% too high), and ACFWSG is also copied onto
+the stamp noise map's own header with its COMMENT: the map is the effective sigma for
+extended residuals in a white likelihood, the per-pixel sigma for a correlated
+likelihood with the kernel is map × ACFWSG (a fit to the noise level then gives
+~ACFWSG² χ² per pixel, not 1). `add_comment_block` is idempotent (marker-substring
+guard) so re-runs and backfills never duplicate the block. The HST satellite's
+`scripts/rescale_noise_factor.py` recomputes ACFWSG from the sibling kernel's ACFC0 on
+every in-place NOISECOR rescale, in both headers, so the two files cannot drift apart;
+its `scripts/backfill_acfwsg.py` extended to the comments + noise-map cards and re-run
+over all 303 kernels/maps (header-only).
+
+**v1.2.0 (2026-12-22): the noise-ACF kernel becomes a product.** New entry point
+`make_noise_acf` writes `stamp<S>_noise_acf.fits` per stamp: the sigma-normalised
+blank-sky 2D ACF, floor-subtracted (Chebyshev annulus 0.35–0.60″), normalised
+K(0) = 1, half-size ceil(0.30″/scale) so it covers the resampling lattice — the shape
+companion to the scalar NOISECOR, for fitting-side noise covariance. Two sources:
+`--source mosaic` (default; the measure_corr_factor region on the stamp's own mosaic,
+±30″ minus 6″ around the lens — needs the drizzled mosaics) and `--source stamp`
+(fallback; isophote-subtracted, detection on the high-passed u, adaptive-radius scan
+that excludes annuli with structure or unsubtracted light). The stamp source is
+contaminated on 12″ stamps of bright deflectors — the lens light reaches the stamp
+edge and an asymmetric outer halo defeats every stamp-local subtraction (HST pilot:
+J0044+0113 worst, kernels inflated 2–3× at lags 1–4 vs the mosaic R ladders) — so the
+mosaic source is the default and the stamp source fails loudly when no clean annulus
+survives. ACF recipe identical to `measure_corr_factor.acf_ratio`; validated on
+synthetic correlated noise (max deviation 0.011, lattice spikes recovered). The header also carries ACFWSG = sqrt(ACFC0) / NOISECOR
+(2026-12-17): the per-pixel sigma of the whitened map is noise_map x ACFWSG — the ACF
+is measured against the pre-NOISECOR noise, so the map's NOISECOR inflation is divided
+back out before the C(0) gain applies. Older kernels were backfilled header-only
+(satellite script `backfill_acfwsg.py`).
+
+**v1.2.0 (2026-12-22): WFPC2 injected re-drizzles go native.** `make_psf_inject._DRIZ['WFPC2']`
+now matches the HST production decision (0.0996″/px, square, pixfrac 1.0): the matched-model
+fits rejected every oversampled WFPC2 grid because the non-integer-period resampling
+checkerboard can steer a pixelized source fit on a steep core; on the native grid the
+undersampling is ordinary input-pixel sampling. ACS/WFC and WFC3/UVIS are
+unchanged (native scale).
+
+**v1.2.0 (2026-12-22): WFC3/IR injected re-drizzles go native too.**
+`make_psf_inject._DRIZ['WFC3/IR']` follows the HST production decision of the same day
+(F160W canonical at 0.1283″/px, square, pixfrac 1.0): the F160W scale-variant fits found
+no oversampled grid beating native, same verdict as WFPC2. `make_psf._INSTR_SCALE['WFC3/IR']`
+stays 0.06 — the star-selection gates were tuned on the 0.06″ grid and the
+reference-to-actual rescale (2026-12-18, `resolve_params`) is what adapts them to the
+native products.
+
+**v1.2.0 (2026-12-22): the band overview gains own-stretch rows.**
+`make_band_overview` is now 4 rows: the full stamp and zoom on each band's OWN stretch
+(`display_look.norm` over the panel's pixels, per-band min-med-max colourbars — on a deep
+lens a shared stretch pins a faint band's zoom core near the floor, and these rows are where
+that band's morphology can be read), a second zoom on the ONE stretch shared by every band
+(the direct comparison the best-band choice is made from), and the isophote-residual row.
+`choose_best_band`'s paint/click loops cover all four rows, its window is screen-capped
+(CoreGraphics, as `make_positions` — the 4-row figure is ~13″ tall), and the header text sits
+on an invisible near-zero-height gridspec title row whose title `tight_layout` measures
+exactly — a suptitle plus a hand-estimated rect always drifted between the 12.6″ PNG and the
+screen-capped GUI window.
+
+**v1.2.0 (2026-12-22): the GUI stack is de-pyauto'd — `lensfoundry.gui`.**
+The Scribbler, its display helpers and the dataset-subplot renderer are vendored into the
+core as the `lensfoundry.gui` subpackage, and `autolens` is dropped from the dependencies
+(it also leaves both satellites' pyprojects). Motivation: the mask GUI is a hand-work tool
+of these repos, and every improvement (the contour outlines, the erase-wins overlap rule
+below) had to wait on an upstream release cycle; the vendored Scribbler carries both from
+day one. What moved: `gui/scribbler.py` (from PyAutoGalaxy, adapted to plain numpy arrays
+with explicit `pixel_scales`/`origin`, erase strokes always painting above add strokes and
+a once-only close warning naming any add/erase overlap), `gui/display_util.py`
+(radial_median_subtract / mask_boundary / arcsinh_stretch / composite+fold_panels /
+mask_regridded_from), `gui/plot_utils.py` (norm_from / _resolve_colormap / imshow_origin,
+reading `display_look` instead of a PyAuto config), `gui/dataset_subplot.py` (the 3×3
+dataset QC figure reimplemented in matplotlib, reproducing the autolens look — verified
+panel-by-panel against the old renderer, S/N colorbar included; S/N clips negatives to
+zero, and the panels are zoomed around the unmasked bbox with a 1-px zero-padded buffer as
+the old config's zoom_around_mask did), and `positions_io.py` (the autoconf JSON schema
+serialised locally, byte-identical to `al.output_to_json` — verified on single-set,
+multi-set and empty cases; all 303 tracked positions files parse). make_masks /
+make_arc_masks / make_positions now read and write FITS with astropy directly (the mask
+FITS keeps its float64 + PIXSCAY/PIXSCAX/ORIGINY/ORIGINX/EXTNAME format). The make_masks
+cyan-recolour loop is dropped (the vendored Scribbler's overlay is already a cyan contour),
+and make_arc_masks' contaminant overlay is no longer inverted (the contour outlines the
+True region, where the old scatter drew the unmasked edge). `--check-noise-map` is gone
+from make_dataset_subplots (the autolens Imaging check it gated no longer exists).
+
+**v1.2.0 (2026-12-22): mask outlines are thin vector contours, not pixel burns.**
+The contaminant-mask outline in `make_band_overview` was a burned-in black pixel ring on the
+mask's inner boundary plus a white halo ring on the KEPT pixels outside it — at the native
+WFPC2 (0.0996″) and WFC3/IR (0.1283″) scales that covered ~0.2″ of signal per mask and read
+as a chunky band. The outline is now a two-stroke contour at the pixel boundary (white 2.0 pt
+at alpha 0.7 under black 0.9 pt), point-width at every plate scale — the Scribbler proposal
+outline's own convention. Same change in `make_positions`' as-observed panel (was a burn of
+the inner boundary to the stretch top; its isophote panel already used a contour). The
+Scribbler's own proposal contour and `make_arc_masks`' dashed contour were already vector.
+
 ## Conventions (settled — do not reopen)
 
 - **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not

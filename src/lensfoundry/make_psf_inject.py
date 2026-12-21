@@ -92,6 +92,15 @@ def _policy(name, default):
 # `det_scale` is the detector pixel scale the model PSF is rendered at. resetbits matches the
 # pass we emulate: 0 keeps the science CR mask (ACS/WFPC2 CR pass), 4096 clears stale CR
 # flags on F160W (which has no CR pass). final_pixfrac None -> omit (ACS keeps the default).
+# WFPC2 drizzles at its native 0.0996" with the square kernel (2026-12-15 production
+# decision: every oversampled grid leaves a non-integer-period resampling checkerboard
+# that steers pixelized source fits on steep cores; on the native grid the undersampling
+# is ordinary input-pixel sampling the forward model represents). WFC3/IR followed on
+# 2026-12-18 (native 0.1283", square): the scale-variant fits showed no oversampled grid
+# beating native, and individual-exposure modelling is the likely next step for F160W, so
+# the canonical product moves to the native grid the same way WFPC2 did. The injected
+# re-drizzle must match the science drizzle exactly. ACS/WFC3-UVIS stay at native scale
+# (no beat there).
 _DRIZ = {
     'ACS/WFC': dict(input='flc', suffix='drc', det_scale=0.05,
                     driz_sep_scale=0.05, driz_sep_bits='256,64,16',
@@ -99,11 +108,11 @@ _DRIZ = {
                     wht_type='ERR', resetbits=0),
     'WFC3/IR': dict(input='flt', suffix='drz', det_scale=0.1283,
                     driz_sep_scale=0.1283, driz_sep_bits='512',
-                    final_scale=0.06, final_pixfrac=1.0, final_bits='512',
-                    wht_type='ERR', resetbits=4096),
+                    final_scale=0.1283, final_pixfrac=1.0, final_bits='512',
+                    final_kernel='square', wht_type='ERR', resetbits=4096),
     'WFPC2':   dict(input='wf3', suffix='drw', det_scale=0.0996,
                     driz_sep_scale=0.0996, driz_sep_bits='8,1024',
-                    final_scale=0.05, final_pixfrac=1.0, final_bits='8,1024',
+                    final_scale=0.0996, final_pixfrac=1.0, final_bits='8,1024',
                     wht_type='IVM', resetbits=0),
     'WFC3/UVIS': dict(input='flc', suffix='drc', det_scale=0.0396,
                       driz_sep_scale=0.0396, driz_sep_bits='256,64,16',
@@ -455,6 +464,8 @@ def run_injection_drizzle(inst_key, drizzle_input, coord):
               num_cores=1)
     if cfg['final_pixfrac'] is not None:
         kw['final_pixfrac'] = cfg['final_pixfrac']
+    if cfg.get('final_kernel') is not None:
+        kw['final_kernel'] = cfg['final_kernel']
     print('\n=== AstroDrizzle (injected artificial star) ===')
     astrodrizzle.AstroDrizzle(drizzle_input, **kw)
     for f in glob.glob('*ask.fits'):

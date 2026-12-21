@@ -17,11 +17,11 @@ everything you do not paint is masked out, deflector light included. The product
 that isolates the source: the region a source-only fit, an arc S/N measurement, or a
 source-plane analysis should look at.
 
-WHAT IS ON DISK, AND ITS POLARITY. The saved array is in `al.Mask2D`'s own convention --
+WHAT IS ON DISK, AND ITS POLARITY. The saved array is in the mask convention --
 True = EXCLUDED from the fit -- exactly like `stamp12_mask.fits`, so both files load
 through the same reader and can never be mixed up by polarity:
 
-    mask = al.Mask2D.from_fits(file_path=".../stamp12_mask_arcs.fits", pixel_scales=0.05)
+    mask = fits.getdata(".../stamp12_mask_arcs.fits")  # True = excluded
     # mask == True  everywhere EXCEPT the arcs   -> fitting under it fits only the arcs
     # ~mask         is the arc region you painted (what MASKARC/NARCPX count)
 
@@ -39,11 +39,11 @@ quadrupole residual; an arc partly self-subtracts at its own radius). Pass
 
 ALREADY-MARKED POSITIONS ARE SHOWN. Where `make_positions.py` has recorded
 stamp12_positions.json for the band, each marked image is marked with a small '+' CROSS
-(al.Scribbler's `positions=`) so the arc mask can be drawn around the same multiple images.
+(the Scribbler's `positions=`) so the arc mask can be drawn around the same multiple images.
 A cross, not a ring: the other two annotations here are closed boundaries (the arc proposal's
 contour, the contaminant mask's edge), and a third closed shape read as one more region
 masked OUT. --no-show-positions turns it off. The band's CONTAMINANT mask (make_masks.py's
-verdict) is shown as black 'x's along its edge (`mask_overlay=`), --no-show-contaminants
+verdict) is shown as a cyan contour along its edge (`mask_overlay=`), --no-show-contaminants
 turns that off. The window title lists what each marker means.
 
 YOU CORRECT A PROPOSAL, YOU DO NOT DRAW FROM SCRATCH (--propose-from, default 'auto').
@@ -93,17 +93,12 @@ Usage:
 import argparse
 import os
 import sys
-import warnings
 
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 
-warnings.filterwarnings('ignore', category=UserWarning, module='autonerves')
-
-import autolens as al
-import autolens.plot as aplt
-# A plain Figure, never pyplot, for the QC PNG: after al.Scribbler has run, pyplot is in
+# A plain Figure, never pyplot, for the QC PNG: after the Scribbler has run, pyplot is in
 # interactive mode (plt.ion), so a pyplot figure would flash up as a blank window.
 
 from lensfoundry import detect_arcs
@@ -256,8 +251,8 @@ def load_positions(stamp_dir, prefix):
 
 def contaminant_overlay(mask_bool, pixel_scales):
     """The CONTAMINANT mask (`stamp12_mask.fits`, what make_masks.py excludes) as the
-    `al.Mask2D` to hand to al.Scribbler's `mask_overlay=`, which scatters black 'x's along
-    its edge on every panel.
+    bool array to hand to the Scribbler's `mask_overlay=`, whose edge is drawn as a cyan
+    contour on every panel.
 
     Why it is shown: painting arcs and painting contaminants are opposite jobs, and the thing
     most likely to be mistaken for a lensed image is a neighbour or field source that has
@@ -267,16 +262,13 @@ def contaminant_overlay(mask_bool, pixel_scales):
     you are judging it against. Display only; the Scribbler returns brush positions, so
     nothing here can enter the saved mask.
 
-    INVERTED ON PURPOSE. The Scribbler draws the edge of the overlay's UNMASKED region
-    (`Mask2D.derive_grid.edge`). Passed as-is, a contaminant mask's unmasked region is the
-    whole rest of the stamp, so its edge is the stamp border -- ~950 'x's framing a 240 px
-    stamp -- plus the ring of sky pixels just outside each contaminant. Inverting makes the
-    contaminants themselves the unmasked region, so the 'x's sit on each contaminant's own
-    boundary pixels (verified: every marker lands on a contaminant pixel, none on the frame)
-    -- the same inner boundary the old dashed outline traced. The window legend's "edge of
-    the overlaid mask (masked-out region)" still describes exactly those pixels.
+    The Scribbler's overlay contours the TRUE region of the array it is passed (2026-12-19,
+    the vendored contour overlay; the pre-vendoring scatter drew the edge of the UNMASKED
+    region, which is why this helper once returned the mask inverted), so the contaminants
+    themselves are outlined exactly as saved. The window legend's "edge of the overlaid mask
+    (masked-out region)" describes exactly those pixels.
     """
-    return al.Mask2D(mask=~np.asarray(mask_bool, dtype=bool), pixel_scales=pixel_scales)
+    return np.asarray(mask_bool, dtype=bool)
 
 
 def save_arc_qc_png(stamp_dir, prefix, arc_bool, pixel_scales, out_path, lens, filt,
@@ -293,13 +285,13 @@ def save_arc_qc_png(stamp_dir, prefix, arc_bool, pixel_scales, out_path, lens, f
     disp = make_masks.stretched_display(make_masks.radial_median_subtract(base), pixel_scales,
                                         stretch=stretch, vmin_percent=vmin_percent,
                                         vmax_percent=vmax_percent, asinh_a=asinh_a)
-    a = np.asarray(disp.native)
+    a = np.asarray(disp)
     hw = int(a.shape[1] / 2) * pixel_scales
     ext = [-hw, hw, -hw, hw]
     # origin='upper' is REQUIRED on the contour too: with an extent, imshow draws row 0 at the
     # top but contour defaults to row 0 at the BOTTOM, so without it the outline is drawn
     # vertically mirrored -- a QC image that looks fine and checks nothing (verified).
-    # A plain Figure, never pyplot: after al.Scribbler has run, pyplot is in interactive mode
+    # A plain Figure, never pyplot: after the Scribbler has run, pyplot is in interactive mode
     # (plt.ion), so a pyplot figure would flash up as a blank window (2026-11-02).
     from matplotlib.figure import Figure
     from matplotlib import patheffects
@@ -316,17 +308,23 @@ def save_arc_qc_png(stamp_dir, prefix, arc_bool, pixel_scales, out_path, lens, f
     fig.savefig(out_path, dpi=110)
 
 
-def write_arc_mask(arc_bool, pixel_scales, path):
-    """Write the arc mask in al.Mask2D convention (True = EXCLUDED, so only the painted arc
+def write_arc_mask(arc_bool, pixel_scales, path, sci_hdr):
+    """Write the arc mask in the mask convention (True = EXCLUDED, so only the painted arc
     region survives) and stamp the polarity into the header, since this file's meaning is
-    the inverse of what was painted."""
+    the inverse of what was painted. The science stamp's WCS goes in too
+    (make_masks.stamp_grid_cards), so the mask's grid is verifiable against the stamp it
+    masks after any re-cut. The on-disk format matches every existing arc mask (a float64
+    array with the grid in PIXSCAY/PIXSCAX/ORIGINY/ORIGINX cards)."""
     excluded = ~np.asarray(arc_bool, dtype=bool)
-    aplt.fits_array(array=al.Mask2D(mask=excluded, pixel_scales=pixel_scales),
-                    file_path=path, overwrite=True)
+    hdr = fits.Header({'PIXSCAY': float(pixel_scales), 'PIXSCAX': float(pixel_scales),
+                       'ORIGINY': 0.0, 'ORIGINX': 0.0, 'EXTNAME': 'MASK'})
+    fits.writeto(path, excluded.astype(np.float64), header=hdr, overwrite=True)
     with fits.open(path, mode='update') as hdul:
         hdr = hdul[0].header
+        hdr.update(WCS(sci_hdr).celestial.to_header())
+        hdr['MASKGRID'] = ('SCI', 'science-stamp WCS (grid this mask is on)')
         hdr['MASKTYPE'] = ('ARCS', 'hand-drawn lensed-source (arc/multiple-image) mask')
-        hdr['MASKPOL'] = ('True=excluded', 'al.Mask2D convention; ~mask is the arc region')
+        hdr['MASKPOL'] = ('True=excluded', 'mask convention; ~mask is the arc region')
         hdr['NARCPX'] = (int(np.asarray(arc_bool).sum()), 'pixels inside the arc region')
 
 
@@ -348,7 +346,7 @@ def process_lens_arc_mask(lens, filt_dirs, sample, requested_filt, drizzle_pass,
     'none' restores the from-scratch draw.
 
     `stretch`, `vmin_percent`, `vmax_percent`, `asinh_a` only render the QC PNG
-    (save_arc_qc_png); the GUI uses al.Scribbler's own arcsinh stretch.
+    (save_arc_qc_png); the GUI uses the Scribbler's own arcsinh stretch.
     """
     filts = sorted(filt_dirs)
     display_filt = make_masks.pick_display_filt(filts, requested_filt, lens=lens, sample=sample)
@@ -477,7 +475,7 @@ def process_lens_arc_mask(lens, filt_dirs, sample, requested_filt, drizzle_pass,
             arc_region, src_wcs, WCS(band_hdr).celestial,
             (band_hdr['NAXIS2'], band_hdr['NAXIS1']))
         mask_path = os.path.join(stamp_dir, f'{prefix}_{ARC_SUFFIX}.fits')
-        write_arc_mask(band_arc, band_ps, mask_path)
+        write_arc_mask(band_arc, band_ps, mask_path, band_hdr)
         save_arc_qc_png(stamp_dir, prefix, band_arc, band_ps,
                         os.path.join(stamp_dir, f'{prefix}_{ARC_SUFFIX}.png'), lens, filt,
                         stretch=stretch, vmin_percent=vmin_percent,
@@ -494,7 +492,7 @@ def process_lens_arc_mask(lens, filt_dirs, sample, requested_filt, drizzle_pass,
             'bcfill': bool(band_hdr.get('BCFILL', False)),
             'source': source_tag if is_draw else f'reprojected_from_{display_filt}',
             'n_arc_px': n_arc,
-            'polarity': 'saved True=excluded (al.Mask2D); ~mask = arc region',
+            'polarity': 'saved True=excluded; ~mask = arc region',
         }
         if band_hdr.get('REDUCVAR'):            # the JWST repo's variant card
             entry['variant'] = str(band_hdr['REDUCVAR'])
@@ -559,7 +557,7 @@ def main():
                         'signal. Choice does not affect the saved mask')
     p.add_argument('--stretch', choices=list(make_masks._STRETCHES), default='asinh',
                    help='intensity stretch for the QC PNG (stamp12_mask_arcs.png) ONLY; '
-                        "the GUI uses al.Scribbler's own arcsinh stretch (default asinh)")
+                        "the GUI uses the Scribbler's own arcsinh stretch (default asinh)")
     p.add_argument('--asinh-a', type=float, default=0.1,
                    help='asinh softening for the QC PNG (smaller = stronger stretch; '
                         '--stretch asinh only)')
@@ -586,7 +584,7 @@ def main():
                         '--no-colour disables')
     p.add_argument('--show-positions', action=argparse.BooleanOptionalAction, default=True,
                    help="mark the images already marked by make_positions.py with a '+' "
-                        "cross in the display (al.Scribbler's positions=), as a guide for "
+                        "cross in the display (the Scribbler's positions=), as a guide for "
                         'where the multiple images are (default on; silently inactive for a '
                         'band with no positions file)')
     p.add_argument('--cross-size', type=int, default=None,
@@ -594,7 +592,7 @@ def main():
                         "Scribbler's own, 1.5%% of the stamp's shorter side, at least 3 px)")
     p.add_argument('--show-contaminants', action=argparse.BooleanOptionalAction, default=True,
                    help="show the edge of this band's CONTAMINANT mask (stamp12_mask.fits, "
-                        "what make_masks.py excludes) as black x's (al.Scribbler's "
+                        "what make_masks.py excludes) as a cyan contour (the Scribbler's "
                         'mask_overlay=), so a neighbour already judged a contaminant is not '
                         'mistaken for a lensed image (default on; display only, silently '
                         'inactive where no mask exists)')

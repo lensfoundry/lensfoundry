@@ -165,21 +165,46 @@ def measure(sample, lens):
                 measurable=measurable, min_arc_snr=MIN_ARC_SNR, r0=R0)
 
 
+def _single_band(lens_dir):
+    """The band of a single-band lens's stamps dir (the one directory holding a stamp), else
+    None. Used to write the formality primary-band record when there is no choice to make."""
+    bands = [d for d in glob.glob(os.path.join(lens_dir, '*'))
+             if os.path.isdir(d) and os.path.basename(d).startswith(('f', 'F'))]
+    return os.path.basename(bands[0]) if len(bands) == 1 else None
+
+
 def record(sample, lens, rerender=True):
     """Measure the lens, resolve its primary band (visual > arc_snr), and write both records
     (lens_primary_band.json, the lens stamps dir's primary_band.json) and, with `rerender`,
-    the band overview. Returns the record, or None without stamps or theta_E.
+    the band overview. Returns the record, or None when there is nothing to record: no
+    stamps, or neither a measurable arc S/N nor a by-eye choice.
+
+    A lens with stamps and a best_band_visual but no measurable arc S/N -- no theta_E, so
+    the arc-S/N annulus is undefined -- still gets a (visual-only, scores-empty) record:
+    the by-eye choice must reach lens_primary_band.json, not silently vanish (J1319+1504,
+    2026-12-17).
 
     The `reviewed` flag survives a re-measurement only while the resolved primary band is
     unchanged; a moved suggestion drops back to unreviewed."""
     rec = measure(sample, lens)
+    lens_dir = stamp_paths.lens_dir(ws_path, 'stamps', sample, lens)
+    only = _single_band(lens_dir)               # the one band of a single-band lens, else None
     if not rec['scores']:
-        return None
+        if not os.path.isdir(lens_dir) or (
+                mast_target_names.entry(lens, sample).get('best_band_visual') is None
+                and only is None):
+            return None
+        print(f'{lens}: no measurable arc S/N (no theta_E or no usable band) -- '
+              f'recording the {"visual choice" if only is None else "single band"} only')
     out_json = info_json.path(ws_path, 'lens_primary_band.json')
     existing = info_json.load(out_json).get(sample, {}).get(lens, {})   # BEFORE the writes
     for k, v in rec.items():                   # the suggestion first, so primary_band() sees it
         info_json.update(out_json, sample, lens, k, v)
     band, source = mast_target_names.primary_band(lens, sample)
+    if band is None and only is not None:
+        # the formality case: a single-band lens has no choice to make, but the record
+        # must name that band so consumers see one (J2302-0840, 2026-12-22)
+        band, source = only, 'single_band'
     reviewed = (bool(existing.get('reviewed')) and existing.get('primary_band') == band
                 and existing.get('primary_band_source') == source
                 and existing.get('best_band_arc_snr') == rec['best_band_arc_snr'])
@@ -198,7 +223,6 @@ def record(sample, lens, rerender=True):
                          'best_band_visual: choose_best_band.py (by eye). reviewed: the '
                          'arc_snr choice has been confirmed by eye (visual choices are '
                          'reviewed by construction).')
-    lens_dir = stamp_paths.lens_dir(ws_path, 'stamps', sample, lens)
     with open(os.path.join(lens_dir, 'primary_band.json'), 'w') as f:
         json.dump(stamp_rec, f, indent=4)
     if rerender:
@@ -248,13 +272,14 @@ def main():
                 continue
             rec = record(sample, lens)
             if rec is None:
-                print(f'{lens}: no stamps (or no theta_e), skipped')
+                print(f'{lens}: no stamps, or no theta_e and no by-eye choice -- skipped')
                 continue
             band, source = rec['primary_band'], rec['primary_band_source']
             row = '  '.join(f'{f} {v["arc_snr"]}/{v["score"]}' for f, v in rec['scores'].items())
             flag = ('' if rec['measurable'] or source == 'visual'
                     else f'  [no band reaches arc S/N {MIN_ARC_SNR:g}: set primary_band by eye]')
-            print(f'{lens:18s} theta_E {rec["theta_e"]:.2f}"  arc-S/N best {rec["best_band_arc_snr"]}  -> primary {band} ({source})'
+            te = f'theta_E {rec["theta_e"]:.2f}"' if rec['theta_e'] is not None else 'no theta_E'
+            print(f'{lens:18s} {te}  arc-S/N best {rec["best_band_arc_snr"]}  -> primary {band} ({source})'
                   f'{flag}\n    arc S/N/score: {row}')
     print(f"wrote {info_json.path(ws_path, 'lens_primary_band.json')} and "
           f"data/stamps/<sample>/<band_mode>/<category>/<lens>/primary_band.json")

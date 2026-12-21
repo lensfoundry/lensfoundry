@@ -17,23 +17,27 @@ Columns are the bands in wavelength order. Rows:
      has them (make_extra_galaxies.py);
   2. a zoom on the lens (+-max(2.5 theta_E, 1.5"); at least a quarter of the stamp for the
      group-centred multi_galaxy lenses, whose groups a 2.5 theta_E zoom cuts apart), as S/N;
-  3. the same zoom with the lens light removed by an ISOPHOTE model (isophote_model.py:
+  3. the same zoom, on ONE stretch shared by every band;
+  4. the same zoom with the lens light removed by an ISOPHOTE model (isophote_model.py:
      elliptical isophotes free in ellipticity and PA; the positions GUI's panel), divided by
      the noise, smoothed and on a red-blue map (red = light the model lacks, masked pixels
      blank), with the Einstein radius (dashed, centred on the deflector when the profile knows
      its position). Image positions are NOT drawn: they have their own per-band QC overlays
      (make_positions.py, *_positions.png).
-Every band shares ONE stretch on the S/N rows: their limits come from all bands' pixels combined
-(PercentileInterval(99) + AsinhStretch, display_look.shared_norm). A per-panel stretch made a
-faint band look as bright as a deep one, which hid exactly the arc-S/N and deblending
-differences the best-band choice (choose_best_band.py) is made from. The residual row keeps a
-per-band symmetric sigma limit (a shared one let the deepest band wash out the rest), and each
-column's title carries the measured arc S/N and score (choose_primary_band.py's record, as in
-the choose_best_band.py GUI). Every S/N panel has its OWN colourbar: the bar spans the one
-shared stretch but is ticked at that panel's min-med-max (max = the panel's own 99th
-percentile), so the deepest band's ticks span the bar and a fainter band's max tick lands
-partway down it at its own value (2026-11-14: the shared stretch alone left a faint band's
-panel unreadable); each residual panel has its own too.
+Rows 1-2 are on each band's OWN stretch (display_look.norm over the panel's pixels): on a deep
+lens a shared stretch pins the faint bands' zoom cores near the floor, and the own-stretch rows
+are where a faint band's morphology can actually be read. Row 3 keeps the ONE shared stretch
+(limits from all bands' pixels combined, PercentileInterval(99) + AsinhStretch,
+display_look.shared_norm): the direct band-to-band comparison -- a band where the arc is faint
+looks faint there, because a per-panel stretch everywhere made all bands look equally bright,
+hiding exactly the arc-S/N and deblending differences the best-band choice (choose_best_band.py)
+is made from. The residual row keeps a per-band symmetric sigma limit (a shared one let the
+deepest band wash out the rest), and each column's title carries the measured arc S/N and score
+(choose_primary_band.py's record, as in the choose_best_band.py GUI). Every S/N panel has its
+OWN colourbar: the own-stretch rows' bars span that band's own stretch and tick min-med-max;
+the shared row's bar spans the one shared stretch but is ticked at that panel's min-med-max
+(max = the panel's own 99th percentile), so the deepest band's ticks span the bar and a fainter
+band's max tick lands partway down it at its own value; each residual panel has its own too.
 The zoom windows are centred on the stamp centre (the shared deflector/group centre the stamps
 are cut on). The isophote fit starts at the deflector when the profile knows its position
 (isophote_model.deflector_pixel: the JWST measured centres, or the HST group stamps' catalogue
@@ -121,7 +125,6 @@ def build_figure(sample, lens, fig=None):
     Plain `Figure`, never pyplot: make_masks.py and choose_best_band.py import this module
     mid-GUI, and a pyplot import (or matplotlib.use) here would switch their backend, so every
     later GUI window would flash and return unanswered."""
-    from autogalaxy.gui.display_util import mask_boundary
     prefix = stamp_paths.stamp_prefix(stamp_paths.modelling_size(lens, sample))
     lens_dir = stamp_paths.lens_dir(ws_path, 'stamps', sample, lens)
     bands = {}
@@ -146,26 +149,35 @@ def build_figure(sample, lens, fig=None):
         half_zoom = max(half_zoom, stamp_paths.modelling_size(lens, sample) / 4.0)
 
     ncol = len(filts)
-    size = (max(3.3 * ncol, 8.5), 9.8)
+    size = (max(3.3 * ncol, 8.5), 12.6)
     if fig is None:
         fig = Figure(figsize=size)
     else:
         fig.clf()
         fig.set_size_inches(*size)
     # panel columns alternate with slim colourbar columns, so a colourbar never shrinks a panel;
-    # every row uses its band's slim column (the S/N rows' bars are per-panel -- see below)
-    gs = fig.add_gridspec(3, 2 * ncol,
+    # every row uses its band's slim column (the S/N rows' bars are per-panel -- see below).
+    # Row 0 is the TITLE row: its (invisible, near-zero-height) axes carries the header text as
+    # its title, so tight_layout measures the text's real point extent and starts the panels
+    # right under it -- a suptitle plus a hand-estimated rect always drifts (2026-12-18: it
+    # overshot in the screen-capped GUI window, where the same point-size text takes a larger
+    # fraction of the height than in the PNG render).
+    gs = fig.add_gridspec(5, 2 * ncol, height_ratios=[0.02, 1.0, 1.0, 1.0, 1.0],
                           width_ratios=[w for _ in range(ncol) for w in (1.0, 0.05)])
-    axes = np.empty((3, ncol), dtype=object)
+    title_ax = fig.add_subplot(gs[0, :])
+    title_ax.axis('off')
+    axes = np.empty((4, ncol), dtype=object)
     cax3 = []
     for j in range(ncol):
-        for i in range(3):
-            axes[i, j] = fig.add_subplot(gs[i, 2 * j])
-        cax3.append(fig.add_subplot(gs[2, 2 * j + 1]))
-    # The panels show S/N (data / noise), and every band is drawn on ONE shared stretch, so a
-    # band where the arc is faint looks faint. A per-panel stretch made all bands look equally
-    # bright, hiding exactly the arc-S/N and deblending differences the best-band choice
-    # (choose_best_band.py) is made from.
+        for i in range(4):
+            axes[i, j] = fig.add_subplot(gs[i + 1, 2 * j])
+        cax3.append(fig.add_subplot(gs[4, 2 * j + 1]))
+    # Rows 0-1 (full stamp, zoom) show S/N (data / noise) on each band's OWN stretch: on a deep
+    # lens a shared stretch pins a faint band's zoom core near the floor, and these rows are
+    # where that band's morphology can actually be read. Row 2 is the same zoom on ONE stretch
+    # shared by every band -- the direct band-to-band comparison the best-band choice
+    # (choose_best_band.py) is made from (a per-panel stretch everywhere made all bands look
+    # equally bright, hiding exactly the arc-S/N and deblending differences).
     for f in filts:
         b = bands[f]
         sci, s, mask = b['sci'], b['scale'], b['mask']
@@ -191,9 +203,13 @@ def build_figure(sample, lens, fig=None):
         with np.errstate(divide='ignore', invalid='ignore'):
             b['snr'] = np.where(np.isfinite(sci), sci / noise, np.nan)
             b['sub_snr'] = sub / noise
+        # the own-stretch norms of rows 0-1: PercentileInterval(99) + AsinhStretch over the
+        # panel's own pixels (the full stamp, and the zoom once it is cut below)
+        b['norm_full'] = display_look.norm(b['snr'])
         zp = int(np.ceil(half_zoom / s)) + 1
         b['zoom'] = (slice(max(0, int(round(c)) - zp), min(n, int(round(c)) + zp + 1)),
                      slice(max(0, int(round(c)) - zp), min(n, int(round(c)) + zp + 1)))
+        b['norm_own'] = display_look.norm(b['snr'][b['zoom']])
         # this band's symmetric limit for the residual row, from the zoom outside the core (the
         # inner isophotes cannot follow the central cusp, and that residual would wash out the arcs)
         yy, xx = np.mgrid[b['zoom']]
@@ -211,11 +227,12 @@ def build_figure(sample, lens, fig=None):
         s, mask = b['scale'], b['mask']
         n = b['sci'].shape[0]
         c = (n - 1) / 2.0
-        for i, (img, zoom) in enumerate(((b['snr'], False), (b['snr'], True), (b['sub_snr'], True))):
+        for i, (img, zoom) in enumerate(((b['snr'], False), (b['snr'], True), (b['snr'], True),
+                                         (b['sub_snr'], True))):
             ax = axes[i, j]
             rs, cs = b['zoom'] if zoom else (slice(0, n), slice(0, n))
             a = img[rs, cs]
-            diverging = i == 2
+            diverging = i == 3
             # North DOWN, East LEFT (display_look.ORIGIN): pixel (col, row) sits at
             # x = (col - c) s (+col = West, to the right), y = (c - row) s (+row = North, so
             # North is at the bottom). This is autoarray's own arcsec frame, so overlay points
@@ -229,27 +246,34 @@ def build_figure(sample, lens, fig=None):
                 b['im3'] = ax.imshow(d, origin=display_look.ORIGIN, cmap='RdBu_r',
                                      vmin=-b['vmax3'], vmax=b['vmax3'],
                                      extent=ext, interpolation='nearest')
-            else:
+            elif i == 2:
+                # row 2: the ONE stretch shared by every band -- see the gridspec comment
                 ax.imshow(display_look.normalised_with(a, norm_snr), origin=display_look.ORIGIN,
                           cmap=display_look.CMAP, vmin=0.0, vmax=1.0, extent=ext,
                           interpolation='nearest')
+            else:
+                # rows 0-1: the band's OWN stretch (full stamp / zoom)
+                ax.imshow(display_look.normalised_with(a, b['norm_full'] if i == 0 else b['norm_own']),
+                          origin=display_look.ORIGIN, cmap=display_look.CMAP, vmin=0.0, vmax=1.0,
+                          extent=ext, interpolation='nearest')
             if mask is not None and mask[rs, cs].any():
-                edge = mask_boundary(mask[rs, cs])
-                # black line on a thin white halo: red blended into inferno's bright end, and a
-                # bare black line would vanish on its dark sky (the halo is the positions
-                # crosses' convention)
-                from scipy.ndimage import binary_dilation
-                halo = binary_dilation(edge, iterations=1) & ~edge
-                rgba = np.zeros(edge.shape + (4,))
-                rgba[halo] = (1.0, 1.0, 1.0, 0.7)
-                rgba[edge] = (0.0, 0.0, 0.0, 0.95)
-                ax.imshow(rgba, origin=display_look.ORIGIN, extent=ext, interpolation='nearest')
+                # Vector outline on the pixel boundary, black on a white halo (red blended
+                # into inferno's bright end, and a bare black line would vanish on its dark
+                # sky -- the halo is the positions crosses' convention). Contour strokes are
+                # point-width, NOT a pixel burn: the old burn's white halo ring sat on KEPT
+                # pixels, covering ~0.1-0.13" of signal per side at the native WFPC2/WFC3-IR
+                # scales (2026-12-18).
+                m = mask[rs, cs].astype(float)
+                ax.contour(m, levels=[0.5], colors='white', linewidths=2.0, alpha=0.7,
+                           extent=ext, origin=display_look.ORIGIN)
+                ax.contour(m, levels=[0.5], colors='black', linewidths=0.9,
+                           extent=ext, origin=display_look.ORIGIN)
             if zoom:
                 xl, yl = (-half_zoom, half_zoom), (-half_zoom, half_zoom)
             else:
                 h = (n / 2.0) * s
                 xl, yl = (-h, h), (-h, h)
-            if i == 2 and te:
+            if i == 3 and te:
                 cx0, cy0 = b.get('dp_ws', (0.0, 0.0))
                 t = np.linspace(0, 2 * np.pi, 200)
                 ax.plot(cx0 + te * np.cos(t), cy0 + te * np.sin(t), ls='--', lw=0.8, color='0.3',
@@ -269,37 +293,53 @@ def build_figure(sample, lens, fig=None):
                 ax.set_title(f'{f}{star}\n{meas}\n{s:.3f}"/px', fontsize=10,
                              color='darkred' if f == primary else 'black')
             if j == 0:
-                ax.set_ylabel(['S/N, full stamp', 'S/N, zoom on the lens',
-                               'residual / noise (zoom, smoothed)'][i], fontsize=9)
+                # short labels: at the GUI's screen-capped size the row height shrinks while
+                # the label text does not, and the two long ones overlapped
+                ax.set_ylabel(['S/N, full stamp', 'S/N, zoom, own stretch',
+                               'S/N, zoom, shared stretch',
+                               'residual / noise (smoothed)'][i], fontsize=9)
             # 1" scale bar, bottom right (x limits are normal now: +x = West to the right)
             (xa, xb), (ya, yb) = xl, yl
             wx, wy = xb - xa, yb - ya
             bx, by = xa + 0.93 * wx, ya + 0.08 * wy
-            ink = 'black' if i == 2 else 'white'
+            ink = 'black' if i == 3 else 'white'
             ax.plot([bx, bx - 1.0], [by, by], color=ink, lw=2)
             ax.text(bx - 0.5, by + 0.04 * wy, '1"', color=ink, ha='center', fontsize=8)
-    # colourbars: every S/N PANEL gets its own bar, spanning the one shared stretch (so colours
-    # stay comparable across bands) but ticked at that panel's own min-med-max, where a panel's
-    # "max" is its own 99th percentile -- the stretch's statistic, so the deepest band's ticks
-    # span the bar and every other band's max tick lands partway down it at its own value.
+    # colourbars: every S/N PANEL gets its own bar. Rows 0-1 span that band's OWN stretch and
+    # tick min-med-max (the top IS the panel's own p99, so nothing needs a '>' label). Row 2
+    # spans the ONE shared stretch (colours comparable across bands) but is ticked at the
+    # panel's own min-med-max, where the "max" is the panel's own 99th percentile -- the
+    # stretch's statistic, so the deepest band's ticks span the bar and a fainter band's max
+    # tick lands partway down it at its own value; a saturated panel (own p99 beyond the bar
+    # top) takes its own MEDIAN as the mid tick and a '>'-prefixed true p99 as the top label.
     # Residual panels keep their own per-band symmetric sigma bars.
     sm = matplotlib.cm.ScalarMappable(cmap=display_look.CMAP, norm=norm_snr)
     fmt = FuncFormatter(lambda v, _pos: f'{v:.3g}')
     lo, hi = norm_snr.vmin, norm_snr.vmax
     for j, f in enumerate(filts):
         b = bands[f]
-        for i in (0, 1):
-            cb = fig.colorbar(sm, cax=fig.add_subplot(gs[i, 2 * j + 1]))
-            a = b['snr'] if i == 0 else b['snr'][b['zoom']]
+        for i in (0, 1, 2):
+            if i < 2:
+                # rows 0-1: this band's own norm, its own min-med-max ticks
+                nrm = b['norm_full'] if i == 0 else b['norm_own']
+                sm_own = matplotlib.cm.ScalarMappable(cmap=display_look.CMAP, norm=nrm)
+                cb = fig.colorbar(sm_own, cax=fig.add_subplot(gs[i + 1, 2 * j + 1]))
+                lo_o, hi_o = nrm.vmin, nrm.vmax
+                ticks = [lo_o, (lo_o + hi_o) / 2.0, hi_o]
+                cb.set_ticks(ticks)
+                cb.ax.set_yticklabels([f'{v:.3g}' for v in ticks])
+                cb.ax.tick_params(labelsize=6)
+                continue
+            # row 2: the shared-stretch zoom
+            cb = fig.colorbar(sm, cax=fig.add_subplot(gs[i + 1, 2 * j + 1]))
+            a = b['snr'][b['zoom']]
             p99 = float(np.nanpercentile(a, 99))
             if np.isfinite(p99) and p99 > lo:
                 top = min(p99, hi)
-                # the mid tick: the full stamp is sky-dominated (median ~0), so it takes the
-                # arithmetic midpoint of the panel's own range; in the ZOOM every band's core
-                # can exceed the shared stretch top (a bright galaxy: all bands' zoom p99 > hi
-                # pinned every bar identically), so a saturated panel takes its own MEDIAN --
-                # where the bulk of the zoom sits is what discriminates the bands there
-                if i == 1 and p99 > hi:
+                if p99 > hi:
+                    # a bright lens's zoom core exceeds the shared stretch top in EVERY band,
+                    # pinning all bars identically -- a saturated panel takes its own MEDIAN
+                    # (where the bulk of the zoom sits discriminates the bands there)
                     mid = float(np.nanpercentile(a, 50))
                     if not lo + 0.03 * (hi - lo) < mid < top - 0.03 * (hi - lo):
                         mid = None
@@ -315,11 +355,11 @@ def build_figure(sample, lens, fig=None):
     for j, f in enumerate(filts):
         cb = fig.colorbar(bands[f]['im3'], cax=cax3[j])
         cb.ax.tick_params(labelsize=6)
-    # compass in the figure's top-left corner, hugging the edge so the (centred, long) suptitle
-    # lines stay clear of it: N DOWN, E left (the repos' convention, like every other display)
+    # compass in the figure's top-left corner, in the title band (the centred header lines never
+    # reach the left edge): N DOWN, E left (the repos' convention, like every other display)
     from matplotlib.patches import FancyArrowPatch
     W, H = fig.get_size_inches()
-    ox, oy, L = 0.02, 0.93, 0.02                       # figure fractions; L along x
+    ox, oy, L = 0.02, 0.965, 0.02                       # figure fractions; L along x
     for dx, dy, lab, ha, va in ((0.0, -L * W / H, 'N', 'center', 'top'), (-L, 0.0, 'E', 'right', 'center')):
         fig.add_artist(FancyArrowPatch((ox, oy), (ox + dx, oy + dy), transform=fig.transFigure,
                                        arrowstyle='->', mutation_scale=12, color='black', lw=1.3))
@@ -333,14 +373,17 @@ def build_figure(sample, lens, fig=None):
                 else 'zooms on the stamp centre; the deflector sits at '
                      f'{1e3 * -dp0[0]:+.0f} mas E, {1e3 * -dp0[1]:+.0f} mas N of it '
                      f'({"measured" if bands[filts[0]].get("dp_exact") else "catalogue"})')
-    fig.suptitle(f'{lens}  ({sample}{", " + cat if cat else ""})   z_l {zl_s}   z_s {zs_s}   θ_E {te_s}\n'
-                 f'primary band: {prim}  (★)\n'
-                 f'panels are S/N (data / noise) on ONE stretch shared by every band (per-panel colourbars); residual row per-band ±sigma\n'
-                 f'{centre_s}\n'
-                 f'black outline: contaminant mask   dashed: θ_E'
-                 + ('   cyan x: extra-galaxy centres' if any(bands[f]['extra'] for f in filts) else ''),
-                 fontsize=9)
-    fig.tight_layout(rect=(0, 0, 1, 0.90))
+    # the header text lives on the invisible title-row axes (see the gridspec comment), so
+    # tight_layout sizes the gap above the panels to the text's own extent
+    title = (f'{lens}  ({sample}{", " + cat if cat else ""})   z_l {zl_s}   z_s {zs_s}   θ_E {te_s}\n'
+             f'primary band: {prim}  (★)\n'
+             f'panels are S/N (data / noise): rows 1-2 on each band\'s OWN stretch,\n'
+             f'row 3 on ONE stretch shared by every band (per-panel colourbars); residual row per-band ±sigma\n'
+             f'{centre_s}\n'
+             f'black outline: contaminant mask   dashed: θ_E'
+             + ('   cyan x: extra-galaxy centres' if any(bands[f]['extra'] for f in filts) else ''))
+    title_ax.set_title(title, fontsize=9)
+    fig.tight_layout(rect=(0, 0, 1, 1))
     return fig, dict(filts=filts, axes=axes, lens_dir=lens_dir, prefix=prefix, primary=primary)
 
 

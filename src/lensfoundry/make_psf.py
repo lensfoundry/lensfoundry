@@ -216,6 +216,12 @@ _INSTR = {
                       min_sep=25.0, sharplo=0.3, sharphi=1.0, roundlo=-0.7, roundhi=0.7,
                       flux_floor_frac=0.02),
 }
+# The drizzle scale (arcsec/px) each _INSTR row's pixel-dimensioned values (fwhm,
+# psf_fwhm) were tuned at. resolve_params rescales them when a band's mosaic is on a
+# different grid (scale/kernel test variants, native-scale products): without this a
+# 2x coarser mosaic's shape gate expects 2x-broader "stars" and selects compact galaxies
+# (J0819+4534 f160W_native selected 25 of them, 2026-12-18).
+_INSTR_SCALE = {'ACS/WFC': 0.05, 'WFC3/IR': 0.06, 'WFPC2': 0.05, 'WFC3/UVIS': 0.0396}
 
 
 def _tables():
@@ -286,9 +292,14 @@ def resolve_params(inst_key, json_entry, cli):
     """Merge parameter sources: instrument defaults < JSON override < explicit CLI flag.
 
     With per-filter gate tables declared (the JWST profile's PSF_GATE_FWHM_ARCSEC /
-    PSF_FWHM_ARCSEC) and the pixel scale stashed on the cli (the i2d prepare_field), the
-    selection gate's psf_fwhm is the filter's resampled-model FWHM in output pixels; a
-    filter known only to the JDox table keeps the looser 1.4 tolerance.
+    PSF_FWHM_ARCSEC) and the pixel scale stashed on the cli (both prepare_field routes
+    stash it), the selection gate's psf_fwhm is the filter's resampled-model FWHM in
+    output pixels; a filter known only to the JDox table keeps the looser 1.4 tolerance.
+    With no gate tables (the HST profile), a scale stashed on the cli instead rescales the
+    instrument row's pixel-dimensioned values (fwhm, psf_fwhm) from the reference drizzle
+    scale they were tuned at (_INSTR_SCALE) — a no-op on the canonical grids, and what
+    keeps a scale/kernel variant or a native-scale product's shape gate on real stars
+    rather than on compact galaxies.
     """
     base, instr, _, gate, jdox = _tables()
     if inst_key not in instr:
@@ -302,6 +313,12 @@ def resolve_params(inst_key, json_entry, cli):
     elif scale and filt in jdox:
         params['psf_fwhm'] = max(1.2, jdox[filt] / scale)
         params['fwhm_tol_hi'] = 1.4
+    elif scale and inst_key in _INSTR_SCALE:
+        # No per-filter gate table: rescale the instrument row's pixel-dimensioned
+        # values from the drizzle scale they were tuned at (no-op at that scale).
+        ratio = _INSTR_SCALE[inst_key] / scale
+        params['fwhm'] = params['fwhm'] * ratio
+        params['psf_fwhm'] = max(1.2, params['psf_fwhm'] * ratio)
     # JSON override: any key in params that the per-lens entry sets.
     for k in list(params):
         if k in json_entry:
@@ -1027,7 +1044,7 @@ HYBRID_TAPER = 2.0   # px: the model->ePSF switch is a linear ramp over wing_rad
 
 
 def hybrid_kernel(model, emp, wing_radius, taper=HYBRID_TAPER):
-    """Model core, empirical wing (Sam's call, 2026-11-03). Inside `wing_radius` the injected
+    """Model core, empirical wing (decided 2026-11-03). Inside `wing_radius` the injected
     model (the faint-source PSF at the lens: unbiased core, but no wing beyond ~0.6" and a
     6-48% wing deficit); outside it the field-star ePSF (real wing, but a core deformed by the
     stars' ERR weights, which the closure tests show is confined inside wing_radius). The
@@ -1160,7 +1177,10 @@ def _prepare_field_drizzle(sample, lens, filt, cli=None, drizzle_pass='auto', qu
     scale = proj_plane_pixel_scales(wcs.celestial)[0] * 3600.0
     _print(f'  instrument: {inst_key}   pixel scale: {scale:.4f}"/pix')
 
-    # Resolved parameters.
+    # Resolved parameters. The mosaic's own scale goes on the cli so resolve_params can
+    # rescale the pixel-dimensioned gates when the band is not on the instrument's
+    # reference grid (scale/kernel test variants, native-scale products).
+    a._scale = scale
     method = overrides.get('method', 'auto') if (getattr(a, 'method', None) in (None, 'auto')) else a.method
     params = resolve_params(inst_key, overrides, a)
     params['max_peak'] = saturation_peak(inst_key, sci_hdr, overrides)

@@ -7,9 +7,9 @@ profile (lens_samples / mast_target_names) is the import seam below; the stamp l
 repo's own `stamp_paths`. On screen North is DOWN and East is LEFT in every panel, the one
 convention of both repos (display_look.ORIGIN; the JWST side drew North-up until the merge).
 
-For each lens in a sample, launches PyAutoLens's `Scribbler` GUI over the lens's
-best-available stamp -- the same tool as
-autolens_workspace:scripts/imaging/data_preparation/gui/mask.py -- so you can scribble the
+For each lens in a sample, launches the `Scribbler` GUI (lensfoundry.gui -- vendored from
+PyAutoGalaxy 2026-12-19, previously `al.Scribbler`) over the lens's
+best-available stamp, so you can scribble the
 areas to REMOVE from the fit (painted = excluded, everything unpainted = kept; this is the
 opposite polarity to the autolens_workspace GUI, which scribbles the region to keep), then
 writes the result as stamp<S>_mask.fits alongside that stamp's sci/noise/psf products.
@@ -91,7 +91,6 @@ import argparse
 import glob
 import os
 import sys
-import warnings
 
 import numpy as np
 from astropy.io import fits
@@ -100,39 +99,34 @@ from astropy.wcs.utils import proj_plane_pixel_scales
 from astropy.visualization import (AsinhStretch, LogStretch, SqrtStretch,
                                    LinearStretch, ManualInterval)
 
-# autonerves prints a workspace-version-mismatch UserWarning on import in this repo (it's
-# not an autolens_workspace checkout) -- harmless, silence it so it doesn't repeat per lens.
-warnings.filterwarnings('ignore', category=UserWarning, module='autonerves')
-
-import autolens as al
-import autolens.plot as aplt
-# The display helpers this repo used to carry its own copies of. Re-exported from here on
-# purpose: make_positions.py and make_arc_masks.py call `make_masks.radial_median_subtract`
-# / `make_masks.mask_boundary`, and both are now the upstream functions (same algorithm, same
-# `exclude=` keyword, same inner-boundary / border_value=1 semantics as the copies they replace).
-from autogalaxy.gui.display_util import radial_median_subtract, mask_boundary  # noqa: F401
-
 from lensfoundry import display_look
 from lensfoundry import info_json
 from lensfoundry import profile as mast_target_names   # the satellite's sample registry
 from lensfoundry.profile import stamp_paths
+# The display helpers this repo used to carry its own copies of. Re-exported from here on
+# purpose: make_positions.py and make_arc_masks.py call `make_masks.radial_median_subtract`
+# / `make_masks.mask_boundary`, and both are now the vendored lensfoundry.gui functions
+# (same algorithm, same `exclude=` keyword, same inner-boundary / border_value=1 semantics
+# as the copies they replace).
+from lensfoundry.gui import Scribbler, radial_median_subtract, mask_boundary  # noqa: F401
 
 ws_path = mast_target_names.ws_path   # the satellite checkout's root, through the profile seam
 
 MASKS_JSON = os.path.join(ws_path, 'info', 'provenance', 'lens_masks.json')
 
 
-#: blank columns between al.Scribbler's two side-by-side display panels (its `panel_gap`).
+#: blank columns between the Scribbler's two side-by-side display panels (its `panel_gap`).
 _PANEL_GAP = 6
 
 
-# The GUI itself is al.Scribbler, unmodified. Everything this file once had to build around
-# it -- a subclass guarding out-of-axes mouse motion and forcing brush redraws, x1.4 brush
-# resizing with a 1 px floor, a title smuggled in through a class attribute, a hand-hstacked
-# side-by-side display with a NaN gutter, a 1-px proposal outline burned into the pixels, and
-# the fold-back of strokes from the composite onto the band grid -- is native in autolens
-# >= 2026.10.7 (`proposal=`, `subtract_radial=`, `side_by_side=`, `panel_gap=`, `positions=`,
-# `mask_overlay=`, `title=`, `mask_from()`), so draw_mask_gui just passes the arguments through.
+# The GUI itself is lensfoundry.gui.Scribbler, unmodified from the 2026-12-19 vendoring.
+# Everything this file once had to build around it -- a subclass guarding out-of-axes mouse
+# motion and forcing brush redraws, x1.4 brush resizing with a 1 px floor, a title smuggled
+# in through a class attribute, a hand-hstacked side-by-side display with a NaN gutter, a
+# 1-px proposal outline burned into the pixels, and the fold-back of strokes from the
+# composite onto the band grid -- is native (`proposal=`, `subtract_radial=`,
+# `side_by_side=`, `panel_gap=`, `positions=`, `mask_overlay=`, `title=`, `mask_from()`),
+# so draw_mask_gui just passes the arguments through.
 
 _STRETCHES = {
     'asinh': AsinhStretch,   # bright cores + faint structure at once; --asinh-a tunes it
@@ -145,14 +139,14 @@ _STRETCHES = {
 def stretched_display(data_native, pixel_scales, stretch='asinh',
                       vmin_percent=5.0, vmax_percent=99.5, asinh_a=0.1,
                       exclude=None, vmax_value=None):
-    """Return an al.Array2D holding a contrast-stretched COPY of `data_native`, for
-    display in make_positions.py's Clicker and in the QC PNGs only.
+    """Return a contrast-stretched COPY of `data_native` as a plain array, for
+    display in make_positions.py's panels and in the QC PNGs only.
 
-    NOT used by the Scribbler GUIs any more: al.Scribbler takes display_look.SCRIBBLER as its
+    NOT used by the Scribbler GUIs: the Scribbler takes display_look.SCRIBBLER as its
     `cmap` (each panel normalised with its own PercentileInterval(99) + AsinhStretch(0.1) on
     inferno), so draw_mask_gui hands it the raw base array. This percentile + astropy
-    AsinhStretch(a) version is kept for the Clicker, which imshows its own axes, and for the
-    QC PNGs, so those products render exactly as before.
+    AsinhStretch(a) version is kept for the positions GUI, which imshows its own axes, and for
+    the QC PNGs, so those products render exactly as before.
 
     Positions are built from click coordinates, never from pixel values, so remapping the
     displayed values cannot change the saved product -- this is purely so bright cores and
@@ -172,7 +166,7 @@ def stretched_display(data_native, pixel_scales, stretch='asinh',
         keep &= ~np.asarray(exclude, dtype=bool)
     finite = vals[keep]
     if finite.size == 0:
-        return al.Array2D.no_mask(values=np.nan_to_num(vals), pixel_scales=pixel_scales).native
+        return np.nan_to_num(vals)
     vmin, vmax = np.percentile(finite, [vmin_percent, vmax_percent])
     if vmax_value is not None:
         vmax = float(vmax_value)
@@ -182,15 +176,15 @@ def stretched_display(data_native, pixel_scales, stretch='asinh',
     disp = np.nan_to_num(st(ManualInterval(vmin=vmin, vmax=vmax)(vals)))  # clip -> stretch
     if exclude is not None:
         disp[np.asarray(exclude, dtype=bool)] = 0.0    # hidden region -> colourmap floor
-    return al.Array2D.no_mask(values=disp, pixel_scales=pixel_scales).native
+    return disp
 
 
 # `radial_median_subtract(data_native, exclude=None)` and `mask_boundary(m)` used to be
-# defined here; they are now imported from `autogalaxy.gui.display_util` at the top of this
-# file (identical algorithms -- the upstream versions were lifted from these) and are still
-# reachable as `make_masks.radial_median_subtract` / `make_masks.mask_boundary` for
-# make_positions.py's Clicker panels. The Scribbler does its own radial subtraction
-# (`subtract_radial=True`) and proposal outlining (`proposal=`) internally.
+# defined here; they are now imported from `lensfoundry.gui` at the top of this file
+# (identical algorithms) and are still reachable as `make_masks.radial_median_subtract` /
+# `make_masks.mask_boundary` for make_positions.py's panels. The Scribbler does its own
+# radial subtraction (`subtract_radial=True`) and proposal outlining (`proposal=`)
+# internally.
 
 
 def central_disc(shape, pixel_scales, radius_arcsec):
@@ -210,9 +204,61 @@ def central_disc(shape, pixel_scales, radius_arcsec):
 
 
 def pixel_scale_from_header(hdr):
-    """arcsec/pixel from a stamp FITS header's WCS -- Array2D.from_fits wants a plain
-    float, not the WCS itself."""
+    """arcsec/pixel from a stamp FITS header's WCS."""
     return float(proj_plane_pixel_scales(WCS(hdr).celestial)[0] * 3600.0)
+
+
+def grid_record(hdr):
+    """Compact record of the stamp grid a hand-made product was drawn/marked on: the
+    shape and pixel scale, the WCS reference point (CRPIX/CRVAL), and the sky position of
+    the stamp centre that arcsec offsets are measured from.
+
+    Recorded in the provenance JSONs so a later grid shift is detectable: a re-cut can
+    keep the stamp CENTRE while moving the GRID (the 2026-12-08 re-tie class of shift,
+    where the cut window landed whole pixels away on the re-tied mosaic), and a consumer
+    that checks only array shapes cannot see it.
+    """
+    w = WCS(hdr).celestial
+    n_y, n_x = int(hdr['NAXIS2']), int(hdr['NAXIS1'])
+    centre = w.pixel_to_world((n_x - 1) / 2.0, (n_y - 1) / 2.0)
+    return {'shape': [n_y, n_x],
+            'pixel_scale_arcsec': round(pixel_scale_from_header(hdr), 6),
+            'crpix': [round(float(v), 4) for v in w.wcs.crpix],
+            'crval': [round(float(v), 8) for v in w.wcs.crval],
+            'centre_radec': [round(float(centre.ra.deg), 8),
+                             round(float(centre.dec.deg), 8)]}
+
+
+def stamp_grid_cards(path, sci_hdr):
+    """Add the celestial WCS of the science-stamp header `sci_hdr` to the FITS file at
+    `path`, in place, plus a MASKGRID card saying where it came from.
+
+    Mask FITS otherwise carry only their own few cards (see write_mask_fits): pixel
+    (r, c) of the mask IS pixel (r, c) of the science stamp beside it, an arrangement a
+    re-cut can break silently (the 2026-12-08 re-tie grid shift -- masks stayed
+    pixel-pinned while the stamp content moved whole pixels). With the grid in the header,
+    any reader can verify the mask and its stamp still share a sky instead of trusting
+    the pairing.
+    """
+    with fits.open(path, mode='update') as hdul:
+        hdr = hdul[0].header
+        hdr.update(WCS(sci_hdr).celestial.to_header())
+        hdr['MASKGRID'] = ('SCI', 'science-stamp WCS (grid this mask is on)')
+
+
+def write_mask_fits(mask_bool, pixel_scales, sci_hdr, path):
+    """Write the contaminant mask FITS (True = excluded) with the science stamp's WCS
+    stamped into its header -- see stamp_grid_cards.
+
+    The on-disk format is the one the pre-vendoring writer produced: a single float64
+    primary array with the grid in PIXSCAY/PIXSCAX/ORIGINY/ORIGINX cards, so the new
+    files read identically to every existing mask.
+    """
+    hdr = fits.Header({'PIXSCAY': float(pixel_scales), 'PIXSCAX': float(pixel_scales),
+                       'ORIGINY': 0.0, 'ORIGINX': 0.0, 'EXTNAME': 'MASK'})
+    fits.writeto(path, np.asarray(mask_bool, dtype=bool).astype(np.float64),
+                 header=hdr, overwrite=True)
+    stamp_grid_cards(path, sci_hdr)
 
 
 # The stamp size the GUI tools work on. Every size shares one band directory, so the size
@@ -318,21 +364,18 @@ def load_display_base(display_dir, prefix, display, pixel_scales):
     those regions rather than blowing them up. Falls back to signal, with a note, if the
     noise map is missing.
     """
-    sci = al.Array2D.from_fits(
-        file_path=stamp_paths.find_stamp(display_dir, prefix, 'sci'),
-        pixel_scales=pixel_scales).native
+    sci = fits.getdata(stamp_paths.find_stamp(display_dir, prefix, 'sci'))
     if display == 'sci':
         return sci, 'signal'
     noise_path = stamp_paths.find_stamp(display_dir, prefix, 'noise')
     if noise_path is None:
         print(f"  NOTE: no {prefix}[_<variant>]_noise.fits -- displaying signal instead of S/N")
         return sci, 'signal'
-    noise = np.asarray(al.Array2D.from_fits(
-        file_path=noise_path, pixel_scales=pixel_scales).native, dtype=float)
+    noise = np.asarray(fits.getdata(noise_path), dtype=float)
     snr = np.zeros_like(noise)
     good = np.isfinite(noise) & (noise > 0)
     snr[good] = np.asarray(sci, dtype=float)[good] / noise[good]
-    return al.Array2D.no_mask(values=snr, pixel_scales=pixel_scales).native, 'S/N'
+    return snr, 'S/N'
 
 
 # ── Lupton RGB colour composite (positions/masks GUIs, 2026-11-17) ──────────────────
@@ -593,7 +636,7 @@ def reproject_mask_bool(src_bool, src_wcs, dst_wcs, dst_shape):
     """Rigorously reproject a boolean mask from the source stamp's WCS grid onto a target
     stamp's WCS grid (nearest-neighbour), returning a bool array of shape `dst_shape`.
 
-    Kept over autolens's `autogalaxy.gui.display_util.mask_2d_regridded_from`, which regrids
+    Kept over `lensfoundry.gui.display_util.mask_regridded_from`, which regrids
     between two centred uniform grids by pixel scale alone: this one goes through each band's
     own sci-header WCS, so it also absorbs any band-to-band offset of the stamp centres.
 
@@ -666,8 +709,9 @@ def find_proposal_mask(filt_dirs, display_filt, display_hdr, drizzle_pass, propo
             src_bool = np.asarray(fits.getdata(mask_path), dtype=bool)
             if cand == display_filt:
                 return cand, src_bool                 # same grid -- no reprojection needed
-            # The mask FITS is a bare array (aplt.fits_array), so its band's sci header
-            # carries the WCS -- exactly as the --broadcast path resolves the target grid.
+            # The mask FITS has no sky WCS of its own older than MASKGRID, so its band's
+            # sci header carries the WCS -- exactly as the --broadcast path resolves the
+            # target grid.
             src_hdr = fits.getheader(stamp_paths.find_stamp(stamp_dir, prefix, 'sci'))
             return cand, reproject_mask_bool(src_bool, WCS(src_hdr).celestial,
                                              dst_wcs, dst_shape)
@@ -736,20 +780,21 @@ def draw_mask_gui(display_dir, display_prefix, lens, filt, brush_radius, brush_w
     closed `scribbler` back with `get_scribble_masks()` (each brush on this band's grid) and
     `mask_from()` (the reviewed mask, see below).
 
-    The window is al.Scribbler's own (autolens >= 2026.10.7) -- this function only loads the
+    The window is lensfoundry.gui.Scribbler's own -- this function only loads the
     base array, derives the brush size and passes everything through. What it shows:
 
-    TWO BRUSHES. '1' WHITE (`al.Scribbler.ADD_SEGMENT`) adds to the mask, '2' BLACK
+    TWO BRUSHES. '1' WHITE (`Scribbler.ADD_SEGMENT`) adds to the mask, '2' BLACK
     (`ERASE_SEGMENT`) erases from it; press the key to switch, the brush ring follows the
     cursor in the active colour. `get_scribble_masks()[ADD_SEGMENT]` is the white scribble
     and `[ERASE_SEGMENT]` the black one, each already on the band grid (a stroke on either
     side-by-side panel is clipped to the panel it was drawn in and folded onto the one
     image). `mask_from()` is `(proposal | painted) & ~erased`, with `proposal` the one the
-    window was opened with. Erasing is what makes an inherited mask editable rather than
-    all-or-nothing.
+    window was opened with -- where an add and an erase stroke overlap, the erase wins, and
+    a warning naming the overlap is printed on close. Erasing is what makes an inherited
+    mask editable rather than all-or-nothing.
 
     `proposal` (bool array on this band's grid, optional) is a mask inherited from another
-    band (or from the arc detector), passed to `al.Scribbler(proposal=)`: its boundary is
+    band (or from the arc detector), passed to `Scribbler(proposal=)`: its boundary is
     drawn as a contour (black on a white halo) on every panel -- where that edge falls
     against this band's own structure being the whole question. Only an outline: a filled-in
     "mask applied" panel was tried and dropped, since blanking the interior showed nothing the
@@ -773,18 +818,18 @@ def draw_mask_gui(display_dir, display_prefix, lens, filt, brush_radius, brush_w
     the merge the HST side passed bare cmap='inferno' with the Scribbler's own median/MAD
     arcsinh). The repo's `stretched_display` and its
     --stretch/--asinh-a/--vmin-percent/--vmax-percent levers no longer apply to this GUI; they
-    remain for the Clicker and the QC PNGs.
+    remain for the positions GUI and the QC PNGs.
 
     `positions` (list of (y, x) arcsec, e.g. make_positions.py's) are marked with a small
     '+' cross on every panel (`position_marker_size` px arms; None = the Scribbler's own,
-    1.5% of the stamp); `mask_overlay` (an al.Mask2D) has its edge scattered as black 'x's.
-    Both display only. `title` is the first line of the window title (default names the
-    lens, band and polarity); the Scribbler appends the panel layout, a legend for every
-    marker it is showing, and the keys. `prompt` replaces the printed instruction lines (so
-    the arc tool can state its own, opposite, polarity).
+    1.5% of the stamp); `mask_overlay` (a bool array, True = excluded) has its edge drawn
+    as a cyan contour on a white halo. Both display only. `title` is the first line of the
+    window title (default names the lens, band and polarity); the Scribbler appends the
+    panel layout, a legend for every marker it is showing, and the keys. `prompt` replaces
+    the printed instruction lines (so the arc tool can state its own, opposite, polarity).
 
     POLARITY. Here painted = REMOVE from the fit (painted = excluded, unpainted = kept --
-    al.Mask2D's own convention, so the scribble IS the mask, no inversion; opposite to
+    the mask FITS's own convention, so the scribble IS the mask, no inversion; opposite to
     autolens_workspace's mask.py, which scribbles the region to keep).
     """
     sci_path = stamp_paths.find_stamp(display_dir, display_prefix, 'sci')
@@ -809,10 +854,10 @@ def draw_mask_gui(display_dir, display_prefix, lens, filt, brush_radius, brush_w
     source_label += ', ' + ' + '.join(panel_names) + ' (Scribbler arcsinh stretch)'
     if proposal is not None:
         source_label += f' ({proposal_label} outlined)'
-    # al.Scribbler sizes the brush as max(int(image_height * brush_width), 1), a fraction. To
-    # get a stamp-independent default (--brush-radius px) we derive the fraction from this
+    # The Scribbler sizes the brush as max(int(image_height * brush_width), 1), a fraction.
+    # To get a stamp-independent default (--brush-radius px) we derive the fraction from this
     # stamp's own height; an explicit --brush-width fraction (if given) overrides it.
-    n_pix = base.shape_native[0]
+    n_pix = base.shape[0]
     if brush_width is None:
         brush_width = brush_radius / n_pix
     start_radius = max(int(n_pix * brush_width), 1)
@@ -835,9 +880,9 @@ def draw_mask_gui(display_dir, display_prefix, lens, filt, brush_radius, brush_w
     # -- blue = bluer than the deflector, red = redder, deflector white. The raw Lupton RGB
     # was uninformative on a disk-dominated lens (the red deflector owns every pixel: J0841,
     # J0822) and, being RGB, can take no colourbar; the index map is scalar, so it has one.
-    # No ticks or axis labels on the panel (Sam, 2026-11-25).
-    # Shown IN the Scribbler's window as a left-hand panel -- one window total (Sam's call
-    # 2026-11-24; the separate companion window was refused). The Scribbler only paints on
+    # No ticks or axis labels on the panel.
+    # Shown IN the Scribbler's window as a left-hand panel -- one window total
+    # (decided 2026-11-24; a separate companion window was refused). The Scribbler only paints on
     # self.ax (its mouse callbacks guard on event.inaxes), so the added axes is display-only
     # and safe. Its own rgb_image= hook is NOT usable: it draws the RGB on subplot(121) and
     # the image on subplot(111) OVER it, hiding the colour panel entirely (verified
@@ -848,19 +893,13 @@ def draw_mask_gui(display_dir, display_prefix, lens, filt, brush_radius, brush_w
         cmap_data, cbase = colour_index_map(colour_bands)
 
     # Blocks at start() until Esc / q closes the window.
-    scribbler = al.Scribbler(
-        image=base, brush_width=brush_width, proposal=proposal,
+    scribbler = Scribbler(
+        image=base, pixel_scales=pixel_scales, brush_width=brush_width, proposal=proposal,
         subtract_radial=subtract_radial, side_by_side=side_by_side, panel_gap=_PANEL_GAP,
         positions=positions or None, position_marker_size=position_marker_size,
         mask_overlay=mask_overlay, title=title, block=False,
         figsize=((20, 10) if cmap_data is not None else (15, 15)),
         cmap=display_look.SCRIBBLER)   # the dataset-subplot look (inferno, per-panel 99% asinh)
-    # The Scribbler scatters the mask-overlay edge in black, invisible on inferno's dark sky --
-    # recolour it cyan.
-    from matplotlib.collections import PathCollection
-    for coll in scribbler.ax.collections:
-        if type(coll) is PathCollection:
-            coll.set_color('cyan')
     scribbler.ax.set_title(scribbler.title_text + '\nNorth down, East left', fontsize=10)
     if cmap_data is not None:
         names = sorted((b['filt'] for b in colour_bands), key=band_pivot_wavelength)
@@ -888,8 +927,8 @@ def _drain_tk():
     """Tidy up after the Scribbler window closes: switch pyplot's interactive mode back OFF, and
     flush Tk's pending events now with Tcl background errors silenced.
 
-    Interactive mode: the Scribbler's `start()` calls `plt.ion()` and (in autogalaxy
-    <= 2026.10.12.1) never switches it off. Every figure drawn later in this process -- the
+    Interactive mode: the Scribbler's `start()` calls `plt.ion()` and never switches it
+    off. Every figure drawn later in this process -- the
     dataset QC subplot rebuilt right after "a" -- then pops up as a window for a moment before
     it is saved and closed (2026-10-14: one FigureManagerTk.show() per rebuild with ion on,
     none with it off).
@@ -901,8 +940,8 @@ def _drain_tk():
     services Tk events while `input()` waits, so that stale callback fired at the prompt and
     printed `invalid command name "...idle_draw"` over it (J0217-0513 f160W, 2026-10-14). It is
     harmless (the canvas is gone), so it is run here, quietly, while nothing is waiting on stdin.
-    The real fix is upstream: Scribbler.on_keypress should not `draw_idle()` right before
-    `plt.close()`."""
+    The real fix is in the Scribbler itself: on_keypress should not `draw_idle()` right
+    before `plt.close()` -- kept behaviour-compatible with the pre-vendoring tool."""
     import matplotlib.pyplot as plt
     plt.ioff()
     try:
@@ -930,8 +969,8 @@ def rerender_overviews(sample, lenses, subplots=()):
     (~10 s) between one GUI and the next; done in this process at the end, it left the GUI app
     alive but busy and not answering macOS, which showed as a blank window and a spinning
     cursor, like a hang. The dataset subplot drawn inline also flashed up as a blank window:
-    al.Scribbler switches pyplot to interactive mode (plt.ion), so any later pyplot figure,
-    autolens's subplot included, is shown as it is made. Both are best-effort QC renders (the
+    the Scribbler switches pyplot to interactive mode (plt.ion), so any later pyplot
+    figure is shown as it is made. Both are best-effort QC renders (the
     mask is the product); the log says what failed."""
     lenses = list(lenses)
     subplots = list(subplots)
@@ -945,13 +984,15 @@ def rerender_overviews(sample, lenses, subplots=()):
         plt.close('all')
     except Exception:
         pass
-    here = os.path.dirname(os.path.abspath(__file__))
+    # launch by module, never by file path: running <pkgdir>/<script>.py puts the
+    # package dir on sys.path, where profile.py shadows the stdlib profile module (any
+    # `import cProfile` downstream then explodes); `-m` prepends the cwd instead.
     py = shlex.quote(sys.executable)
-    steps = [f'{py} {shlex.quote(os.path.join(here, "make_dataset_subplots.py"))} --sample {sample} '
+    steps = [f'{py} -m lensfoundry.make_dataset_subplots --sample {sample} '
              f'--lens {shlex.quote(l)} --filt {f} --force' + (f' --size {s:g}' if s is not None else '')
              for l, f, s in subplots]
     if lenses:
-        steps.append(f'{py} {shlex.quote(os.path.join(here, "make_band_overview.py"))} --sample {sample} --lens '
+        steps.append(f'{py} -m lensfoundry.make_band_overview --sample {sample} --lens '
                      + ' '.join(shlex.quote(l) for l in lenses))
     log = os.path.join(ws_path, 'data', 'run_logs', f'band_overview_{sample}_{time.strftime("%Y%m%d_%H%M%S")}.log')
     os.makedirs(os.path.dirname(log), exist_ok=True)
@@ -975,8 +1016,8 @@ def scribbles_from(scribbler, proposal=None):
                            proposal as edited (equal to drawn_only when there is none).
     """
     segments = scribbler.get_scribble_masks()
-    painted = np.asarray(segments[al.Scribbler.ADD_SEGMENT], dtype=bool)
-    erased = np.asarray(segments[al.Scribbler.ERASE_SEGMENT], dtype=bool)
+    painted = np.asarray(segments[Scribbler.ADD_SEGMENT], dtype=bool)
+    erased = np.asarray(segments[Scribbler.ERASE_SEGMENT], dtype=bool)
     reviewed = np.asarray(scribbler.mask_from(proposal), dtype=bool)
     return painted, erased, painted & ~erased, reviewed
 
@@ -1086,8 +1127,7 @@ def process_lens_mask(lens, filt_dirs, sample, requested_filt, drizzle_pass, for
             out_bool = reproject_mask_bool(scribbled, src_wcs, WCS(band_hdr).celestial,
                                            (band_hdr['NAXIS2'], band_hdr['NAXIS1']))
         mask_path = os.path.join(stamp_dir, f'{prefix}_mask.fits')
-        aplt.fits_array(array=al.Mask2D(mask=out_bool, pixel_scales=band_ps),
-                        file_path=mask_path, overwrite=True)
+        write_mask_fits(out_bool, band_ps, band_hdr, mask_path)
         n_excl = int(np.asarray(out_bool).sum())
         print(f"  wrote {mask_path}  ({source_tag if is_draw else f'reprojected<-{display_filt}'}"
               f", {n_excl}px excluded)")
@@ -1169,7 +1209,7 @@ def main():
                    help='redraw a mask that already exists (default: skip it)')
     p.add_argument('--brush-radius', type=int, default=6,
                    help='starting brush radius in PIXELS (default 6). Stamp-independent: the '
-                        'fraction al.Scribbler wants is derived from each stamp height. '
+                        'fraction the Scribbler wants is derived from each stamp height. '
                         "Resize live in the GUI with '='/'-'. Overridden by --brush-width")
     p.add_argument('--brush-width', type=float, default=None,
                    help='explicit brush width as a FRACTION of image height (brush_radius = '
@@ -1180,7 +1220,7 @@ def main():
                         "statistical significance -- the right criterion for what to keep, "
                         "given this pipeline's non-uniform noise map; 'sci' = raw signal, a "
                         "morphology cross-check. Choice does not affect the saved mask. The "
-                        "display stretch is al.Scribbler's own arcsinh about the sky level "
+                        "display stretch is the Scribbler's own arcsinh about the sky level "
                         "(the former --stretch/--asinh-a/--vmin-percent/--vmax-percent "
                         "levers are gone from this tool)")
     p.add_argument('--side-by-side', action=argparse.BooleanOptionalAction, default=True,

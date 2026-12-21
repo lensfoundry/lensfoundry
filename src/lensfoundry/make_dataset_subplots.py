@@ -1,14 +1,15 @@
 #!/usr/bin/env python
 """
-Render PyAutoLens `subplot_dataset` QC images from the stamp products.
+Render dataset QC images from the stamp products.
 
-For each (lens, filt) stamp, assembles a PyAutoLens `al.Imaging` dataset from the four
-FITS products that a lens model actually consumes -- signal, noise, PSF, mask -- applies
-the mask, and writes a 3x3 `aplt.subplot_imaging_dataset` PNG (data, data-log10, noise,
-PSF, PSF-log10, S/N, and the two over-sample-size panels the mask induces). This is the
-same dataset object and the same subplot a modelling run would build, so the image is a
-direct QC of what will be fed to the fit -- crucially it shows the *mask* laid over the
-data/noise/S/N, which none of the pipeline's other QC PNGs do.
+For each (lens, filt) stamp, assembles the dataset a lens model consumes --
+signal, noise, PSF, mask -- and writes a 3x3 dataset PNG (data, data-log10,
+noise, PSF, PSF-log10, S/N, and the two over-sample-size panels the mask
+induces) with lensfoundry.gui.dataset_subplot.subplot_dataset, the repo's own
+matplotlib renderer (2026-12-19; it replaced the autolens subplot and
+reproduces its look -- see that module's docstring). The panels show the
+*mask* laid over the data/noise/S/N, which none of the pipeline's other QC
+PNGs do.
 
 All four inputs must exist for a (lens, filt) or it is skipped with a note listing what is
 missing -- a subplot cannot be built from a partial dataset. In particular the MASK is
@@ -41,27 +42,18 @@ Usage:
 """
 
 import argparse
-import contextlib
 import os
 import sys
-import warnings
 
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_scales
-from matplotlib.colors import LogNorm
-
-# autonerves prints a workspace-version-mismatch UserWarning on import in this repo (it's
-# not an autonerves checkout) -- harmless, silence it so it doesn't repeat per lens.
-warnings.filterwarnings('ignore', category=UserWarning, module='autonerves')
-
-import autolens as al
-import autolens.plot as aplt
 
 from lensfoundry import display_look
 from lensfoundry import info_json
 from lensfoundry import profile as mast_target_names   # the satellite's sample registry
+from lensfoundry.gui.dataset_subplot import subplot_dataset
 from lensfoundry.profile import stamp_paths
 
 ws_path = mast_target_names.ws_path   # the satellite checkout's root, through the profile seam
@@ -71,48 +63,10 @@ SUBPLOTS_JSON = os.path.join(ws_path, 'info', 'provenance', 'lens_dataset_subplo
 # The four FITS products a lens model consumes; all required to build the dataset.
 COMPONENTS = ('sci', 'noise', 'psf', 'mask')
 
-# Default appearance: the repo's one look (display_look.py) is defined by these panels.
-# PyAutoLens's vendored
-# plot_array only knows linear / LogNorm norms, so the asinh stretch is injected via a
-# context-managed Axes.imshow patch (asinh_norm_patch) rather than a public argument.
+# Default appearance: the repo's one look (display_look.py) is what the linear panels are
+# drawn with (`asinh=True`; --stretch default restores a plain linear scale).
 DEFAULT_CMAP = display_look.CMAP
 ASINH_PCT = display_look.PERCENTILE
-
-
-@contextlib.contextmanager
-def asinh_norm_patch(pct=ASINH_PCT):
-    """Temporarily make matplotlib's ``Axes.imshow`` apply the repo's one look
-    (``display_look.norm``: ``PercentileInterval(pct)`` limits + ``AsinhStretch``),
-    computed per panel from the array being shown.
-
-    Only the linear panels are affected -- ``aplt.subplot_imaging_dataset``'s Data / Noise /
-    S/N / over-sample panels, which autolens draws with matplotlib's default linear norm.
-    The dedicated log10 panels (drawn with a ``LogNorm``) are left untouched, and so are RGB
-    images and the translucent ``array_overlay`` imshow, so those keep their intended look.
-    """
-    from matplotlib.axes import Axes
-    orig_imshow = Axes.imshow
-
-    def patched(self, X, *args, **kwargs):
-        norm = kwargs.get('norm', None)
-        arr = np.asarray(X)
-        skip = (
-            isinstance(norm, LogNorm)             # log10 panels: keep the log stretch
-            or arr.ndim != 2                      # RGB image
-            or kwargs.get('alpha') is not None    # translucent array_overlay
-            or kwargs.get('cmap') == 'Greys'      # array_overlay
-        )
-        if not skip and np.isfinite(arr).any():
-            kwargs['norm'] = display_look.norm(arr, pct=pct)
-            kwargs.pop('vmin', None)
-            kwargs.pop('vmax', None)
-        return orig_imshow(self, X, *args, **kwargs)
-
-    Axes.imshow = patched
-    try:
-        yield
-    finally:
-        Axes.imshow = orig_imshow
 
 
 def pixel_scale_from_header(hdr):
@@ -207,41 +161,29 @@ def resolve_components(stamp_dir, drizzle_pass, psf_dir=None):
     return prefix, resolved, missing
 
 
-def build_and_plot(lens, filt, sample, prefix, resolved, output_dir, check_noise_map,
+def build_and_plot(lens, filt, sample, prefix, resolved, output_dir,
                    asinh=True, cmap=DEFAULT_CMAP):
-    """Assemble the al.Imaging dataset, apply the mask, and write the subplot PNG. Returns
+    """Assemble the dataset arrays, apply the mask, and write the subplot PNG. Returns
     a provenance dict (also recorded in the tracking JSON by the caller).
 
     NORTH DOWN, East left (2026-11-28, the merged-repos convention, display_look.ORIGIN):
-    autolens draws row 0 at the top and the stamps' row 0 is SOUTH, so the products as
+    the renderer draws row 0 at the top and the stamps' row 0 is SOUTH, so the products as
     they are plot North-down -- the one convention of both repos. Display only; the
     products are untouched."""
     sci_path = resolved['sci']
     sci_hdr = fits.getheader(sci_path)
     pixel_scales = pixel_scale_from_header(sci_hdr)
 
-    dataset = al.Imaging.from_fits(
-        pixel_scales=pixel_scales,
-        data_path=sci_path,
-        noise_map_path=resolved['noise'],
-        psf_path=resolved['psf'],
-        check_noise_map=check_noise_map,
-    )
-    mask = al.Mask2D.from_fits(file_path=resolved['mask'], pixel_scales=pixel_scales)
-    frac_masked = float(np.asarray(mask).astype(bool).mean())
-    dataset = dataset.apply_mask(mask=mask)
+    data = np.asarray(fits.getdata(sci_path), dtype=float)
+    noise = np.asarray(fits.getdata(resolved['noise']), dtype=float)
+    psf_kernel = np.asarray(fits.getdata(resolved['psf']), dtype=float)
+    mask = np.asarray(fits.getdata(resolved['mask']), dtype=bool)
+    frac_masked = float(mask.mean())
 
     os.makedirs(output_dir, exist_ok=True)
-    # asinh + inferno (the pipeline's own plot look) via the imshow patch; a no-op
-    # nullcontext restores stock autolens linear/default when --stretch default is chosen.
-    with (asinh_norm_patch() if asinh else contextlib.nullcontext()):
-        aplt.subplot_imaging_dataset(
-            dataset=dataset,
-            output_path=output_dir,
-            output_filename=f'{prefix}_dataset',
-            output_format='png',
-            colormap=cmap,
-        )
+    subplot_dataset(data, noise, psf_kernel, mask, pixel_scales,
+                    output_path=output_dir, output_filename=f'{prefix}_dataset',
+                    colormap=cmap, asinh=asinh)
     out_png = os.path.join(output_dir, f'{prefix}_dataset.png')
     print(f"  wrote {out_png}")
     return {
@@ -262,7 +204,7 @@ def build_and_plot(lens, filt, sample, prefix, resolved, output_dir, check_noise
 
 
 def process(lens, filt, sample, stamp_dir, drizzle_pass, force,
-            check_noise_map, asinh=True, cmap=DEFAULT_CMAP):
+            asinh=True, cmap=DEFAULT_CMAP):
     """Resolve components, build the dataset, and write the subplot. Returns True on write,
     False on skip (missing component or already present without --force)."""
     prefix, resolved, missing = resolve_components(
@@ -285,7 +227,7 @@ def process(lens, filt, sample, stamp_dir, drizzle_pass, force,
 
     print(f"\n{lens} {filt} [{prefix}]")
     provenance = build_and_plot(lens, filt, sample, prefix, resolved, output_dir,
-                                check_noise_map, asinh=asinh, cmap=cmap)
+                                asinh=asinh, cmap=cmap)
     info_json.update(SUBPLOTS_JSON, sample, lens, filt, provenance)
     return True
 
@@ -314,7 +256,7 @@ def main():
                    help="colour stretch for the linear panels (Data/Noise/S-N/over-sample): "
                         "'asinh' (default) matches the pipeline's own plots "
                         "(display_look.norm: PercentileInterval(99) + AsinhStretch); "
-                        "'default' restores stock autolens linear scaling. "
+                        "'default' restores plain linear scaling. "
                         "The dedicated log10 panels stay log10 either way")
     p.add_argument('--cmap', default=DEFAULT_CMAP,
                    help=f'matplotlib colormap for every panel (default {DEFAULT_CMAP}, matching '
@@ -324,10 +266,6 @@ def main():
     p.add_argument('--include-ignored', action='store_true', default=False,
                    help='also draw subplots for gitignored (diagnostic / non-default-size) '
                         'stamp dirs')
-    p.add_argument('--check-noise-map', action='store_true', default=False,
-                   help="run al.Imaging's noise-map sanity check (off by default: this "
-                        "pipeline's ERR/IVM noise maps are legitimate and can trip the "
-                        "heuristic at low-coverage edges)")
     a = p.parse_args()
     mast_target_names.resolve_sample(p, a, default=mast_target_names.DEFAULT_SAMPLE)
 
@@ -343,7 +281,7 @@ def main():
     made = skipped = 0
     for lens, filt, stamp_dir in targets:
         if process(lens, filt, a.sample, stamp_dir, a.drizzle_pass,
-                   a.force, a.check_noise_map, asinh=(a.stretch == 'asinh'), cmap=a.cmap):
+                   a.force, asinh=(a.stretch == 'asinh'), cmap=a.cmap):
             made += 1
         else:
             skipped += 1

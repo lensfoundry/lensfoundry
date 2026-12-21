@@ -165,6 +165,14 @@ def measure(sample, lens):
                 measurable=measurable, min_arc_snr=MIN_ARC_SNR, r0=R0)
 
 
+def _single_band(lens_dir):
+    """The band of a single-band lens's stamps dir (the one directory holding a stamp), else
+    None. Used to write the formality primary-band record when there is no choice to make."""
+    bands = [d for d in glob.glob(os.path.join(lens_dir, '*'))
+             if os.path.isdir(d) and os.path.basename(d).startswith(('f', 'F'))]
+    return os.path.basename(bands[0]) if len(bands) == 1 else None
+
+
 def record(sample, lens, rerender=True):
     """Measure the lens, resolve its primary band (visual > arc_snr), and write both records
     (lens_primary_band.json, the lens stamps dir's primary_band.json) and, with `rerender`,
@@ -180,17 +188,23 @@ def record(sample, lens, rerender=True):
     unchanged; a moved suggestion drops back to unreviewed."""
     rec = measure(sample, lens)
     lens_dir = stamp_paths.lens_dir(ws_path, 'stamps', sample, lens)
+    only = _single_band(lens_dir)               # the one band of a single-band lens, else None
     if not rec['scores']:
-        if not os.path.isdir(lens_dir) or \
-                mast_target_names.entry(lens, sample).get('best_band_visual') is None:
+        if not os.path.isdir(lens_dir) or (
+                mast_target_names.entry(lens, sample).get('best_band_visual') is None
+                and only is None):
             return None
         print(f'{lens}: no measurable arc S/N (no theta_E or no usable band) -- '
-              f'recording the visual choice only')
+              f'recording the {"visual choice" if only is None else "single band"} only')
     out_json = info_json.path(ws_path, 'lens_primary_band.json')
     existing = info_json.load(out_json).get(sample, {}).get(lens, {})   # BEFORE the writes
     for k, v in rec.items():                   # the suggestion first, so primary_band() sees it
         info_json.update(out_json, sample, lens, k, v)
     band, source = mast_target_names.primary_band(lens, sample)
+    if band is None and only is not None:
+        # the formality case: a single-band lens has no choice to make, but the record
+        # must name that band so consumers see one (J2302-0840, 2026-12-22)
+        band, source = only, 'single_band'
     reviewed = (bool(existing.get('reviewed')) and existing.get('primary_band') == band
                 and existing.get('primary_band_source') == source
                 and existing.get('best_band_arc_snr') == rec['best_band_arc_snr'])

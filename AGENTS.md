@@ -175,6 +175,14 @@ a re-cut can keep the stamp centre while moving the grid under pixel-pinned mask
 consumer checking only array shapes could not see it. The HST satellite backfilled all
 existing masks/records (`scripts/backfill_grid_provenance.py` there).
 
+**Unreleased (2026-12-22): the single-band formality primary-band record.**
+`choose_primary_band.record` fell through for a single-band lens with no θ_E (no measurable
+arc S/N) and no by-eye choice: no record at all, so consumers of `lens_primary_band.json`
+found nothing (HST J2302-0840). `record()` now writes `primary_band` = the lens's one band
+with `primary_band_source: "single_band"` (scores empty, measurable false). Lenses with no
+stamp directory are still skipped; multi-band resolution and measurable single-band records
+are unchanged (J1436-0000 verified byte-identical).
+
 **Unreleased (2026-12-19): noise-ACF usage headers, and ACFWSG on the noise map.**
 `make_noise_acf` kernels now carry a COMMENT block spelling out the double-counting
 trap (the kernel together with the NOISECOR-carrying noise map as shipped counts the

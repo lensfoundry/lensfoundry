@@ -880,9 +880,9 @@ def draw_mask_gui(display_dir, display_prefix, lens, filt, brush_radius, brush_w
     # -- blue = bluer than the deflector, red = redder, deflector white. The raw Lupton RGB
     # was uninformative on a disk-dominated lens (the red deflector owns every pixel: J0841,
     # J0822) and, being RGB, can take no colourbar; the index map is scalar, so it has one.
-    # No ticks or axis labels on the panel (Sam, 2026-11-25).
-    # Shown IN the Scribbler's window as a left-hand panel -- one window total (Sam's call
-    # 2026-11-24; the separate companion window was refused). The Scribbler only paints on
+    # No ticks or axis labels on the panel.
+    # Shown IN the Scribbler's window as a left-hand panel -- one window total
+    # (decided 2026-11-24; a separate companion window was refused). The Scribbler only paints on
     # self.ax (its mouse callbacks guard on event.inaxes), so the added axes is display-only
     # and safe. Its own rgb_image= hook is NOT usable: it draws the RGB on subplot(121) and
     # the image on subplot(111) OVER it, hiding the colour panel entirely (verified

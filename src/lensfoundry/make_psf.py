@@ -1044,7 +1044,7 @@ HYBRID_TAPER = 2.0   # px: the model->ePSF switch is a linear ramp over wing_rad
 
 
 def hybrid_kernel(model, emp, wing_radius, taper=HYBRID_TAPER):
-    """Model core, empirical wing (Sam's call, 2026-11-03). Inside `wing_radius` the injected
+    """Model core, empirical wing (decided 2026-11-03). Inside `wing_radius` the injected
     model (the faint-source PSF at the lens: unbiased core, but no wing beyond ~0.6" and a
     6-48% wing deficit); outside it the field-star ePSF (real wing, but a core deformed by the
     stars' ERR weights, which the closure tests show is confined inside wing_radius). The

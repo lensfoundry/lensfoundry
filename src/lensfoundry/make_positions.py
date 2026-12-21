@@ -479,8 +479,8 @@ def mark_positions_gui(bands, marked_filt, lens, search_box_size,
     show_colour = colour and len(bands) >= 2
     col0 = 1 if show_colour else 0
     n_cols = len(bands) + col0
-    # Cap the window at ~90% of the screen (Sam was having to resize every window,
-    # 2026-11-17): a 4-band, 2-row grid at 6"/panel is 24"x13" before the colourbars.
+    # Cap the window at ~90% of the screen (decided 2026-11-17 after every window
+    # needed resizing): a 4-band, 2-row grid at 6"/panel is 24"x13" before the colourbars.
     # The screen size comes from CoreGraphics (logical points = the pixels a figure window
     # is sized in). Do NOT probe via Tk: the default backend here is macosx, whose manager
     # has no Tk window (AttributeError -> the except leaves the cap off -> oversized GUI),
@@ -924,7 +924,7 @@ def process_lens(lens, filt_dirs, sample, requested_filt, drizzle_pass, force,
 
     # Load the panels: every band with --all-bands, else the marked one. Columns are in
     # strict pivot-WAVELENGTH order with the marked band in place (tagged [stored] in its
-    # title) -- Sam's call over the old marked-band-first ordering (2026-11-24).
+    # title) -- decided 2026-11-24 over the old marked-band-first ordering.
     shown = sorted(filts, key=make_masks.band_pivot_wavelength) if all_bands else [display_filt]
     bands = []
     for filt in shown:

@@ -108,6 +108,7 @@ from photutils.background import Background2D, MedianBackground
 from photutils.centroids import centroid_com
 from photutils.detection import DAOStarFinder
 from photutils.psf import EPSFBuilder, extract_stars
+from scipy.ndimage import map_coordinates
 
 from lensfoundry import info_json
 from lensfoundry import profile as mast_target_names   # the satellite's sample registry
@@ -606,7 +607,12 @@ def oversampled_to_kernel(epsf_data, oversample, kernel_size, integrated=True):
     STPSF's oversampled model): sum each oversample x oversample block.
 
     The core is the centroid of a window around the peak, falling back to the peak, then
-    to the geometric centre, if a step is degenerate.
+    to the geometric centre, if a step is degenerate. The point sampling is placed at the
+    core's sub-pixel position (cubic interpolation over the oversampled samples), not the
+    nearest sample: rounding to the nearest sample leaves the residual phase in the kernel
+    (up to 0.25 image px per axis at oversample 2), so every kernel shipped off-centre by
+    the ePSF core's own sub-pixel phase -- measured up to 0.32 px core offset on the
+    analytic-broadened fallback kernel of J1213+6708 f814W (2026-12-22).
     """
     arr = np.asarray(epsf_data, dtype=float)
     ny, nx = arr.shape
@@ -627,11 +633,12 @@ def oversampled_to_kernel(epsf_data, oversample, kernel_size, integrated=True):
     for centre in ((cx, cy), (float(px), float(py)), (nx / 2.0, ny / 2.0)):
         if integrated:
             half = kernel_size // 2
-            ic, jc = int(round(centre[1])), int(round(centre[0]))
-            pad = half * oversample + 1
-            big = np.pad(arr, pad)
             idx = np.arange(-half, half + 1) * oversample
-            kernel = big[np.ix_(ic + pad + idx, jc + pad + idx)]
+            ys = centre[1] + idx
+            xs = centre[0] + idx
+            kernel = map_coordinates(arr, np.meshgrid(ys, xs, indexing='ij'),
+                                     order=3, mode='constant', cval=0.0)
+            kernel = np.clip(kernel, 0.0, None)
         else:
             sub = _crop_centered(arr, kernel_size * oversample, *centre)
             kernel = block_reduce(sub, oversample, func=np.sum)

@@ -57,6 +57,7 @@ from lensfoundry.profile import psf_models             # the satellite's model t
 from lensfoundry.psf_models import gaussian_blur
 from lensfoundry import make_psf
 from lensfoundry import make_psf_inject
+from lensfoundry import make_stamps
 
 ws_path = mast_target_names.ws_path   # the satellite checkout's root, through the profile seam
 
@@ -175,10 +176,12 @@ def band(sample, lens, filt, override=None):
         info_json.update(STARCHECK_JSON, sample, lens, filt, rec)
         print(f'{lens} {filt}: skipped ({e})')
         return
-    # the real star's noise: drizzle source -- the star pass's weight map (1/sqrt(WHT) is the
-    # per-pixel sigma); i2d source -- the mosaic's own ERR extension.
+    # the real star's noise: drizzle source -- the star pass's weight map (K/sqrt(WHT) is the
+    # per-pixel sigma, K the units correction the stamps' noise maps take: the frame EXPTIME for
+    # WFC3/IR, 1 elsewhere); i2d source -- the mosaic's own ERR extension.
     if route == 'hst':
-        err = np.sqrt(1.0 / np.clip(fld['wht'], 1e-30, None))
+        k_sigma, _ = make_stamps.weight_to_sigma_scale(fld['sci_hdr'])
+        err = k_sigma * np.sqrt(1.0 / np.clip(fld['wht'], 1e-30, None))
         err[~np.isfinite(fld['wht']) | (fld['wht'] <= 0)] = 0.0
     else:
         err = np.nan_to_num(np.asarray(fits.getdata(fld['i2d'], 'ERR'), float), nan=0.0)
@@ -517,6 +520,11 @@ def error_maps():
                     print(f'{key}: excluded {len(stars) - len(kept)} outlier star(s) '
                           f'{sorted(outl & {(s[7], s[8]) for s in stars})} (error_map_pool_outliers)')
                 stars = kept
+        # A residual per pixel only describes the pixel grid it was measured on.
+        scales = sorted({round(s[3], 4) for s in stars})
+        if len(scales) != 1:
+            raise SystemExit(f'{key}: star checks at mixed pixel scales {scales}; re-run the bands '
+                             f'measured on a superseded grid before building the error map')
         res, var = [], []
         for r, t, e, sc, det, used, r_fit, _sample, _lens in stars:
             C = r.shape[0]
@@ -536,6 +544,7 @@ def error_maps():
         else:
             hdr['PSFFILT'] = key
         hdr['PSFERR'] = ('model_vs_stars', 'rms real-star residual about its injected twin')
+        hdr['PSFPXSCL'] = (scales[0], 'pixel scale the residuals were measured on (arcsec)')
         hdr['PSFNSTAR'] = (len(stars), 'stars (point-like, peak S/N >= %g)' % ERR_MIN_SNR)
         fits.PrimaryHDU(em.astype(np.float32), hdr).writeto(os.path.join(MODEL_ERROR_DIR, f'{key}.fits'), overwrite=True)
         errs[key] = dict(n_stars=len(stars), err_frac=round(float(np.sqrt(np.sum(em ** 2))), 5))

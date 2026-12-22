@@ -596,7 +596,10 @@ def _promote(psf_dir, stamps_dir):
     it. The injected kernel has no uncertainty estimate of its own yet, so after promotion
     there is deliberately no canonical psf_kernel_err.fits -- not a wrong one.
 
-    Only a map WITHOUT `PSFINJ=True` is analytic. One carrying it was written by
+    Only a map WITHOUT `PSFINJ=True` whose `PSFMETH` is the analytic kernel's own is analytic.
+    A STDPSF build writes no map, so the canonical name can still hold an earlier EMPIRICAL
+    kernel's; moving that shipped star-built maps beside analytic kernels (4 bands, found
+    2026-12-22). One carrying `PSFINJ` was written by
     make_psf_err_injected.py for a previous injected kernel (STDPSF builds write no error
     map of their own, so on a rebuild that stale map is what sits under the canonical
     name); it describes neither kernel, so it is removed, not moved -- moving it once
@@ -623,8 +626,9 @@ def _promote(psf_dir, stamps_dir):
                      os.path.join(stamps_dir, f'psf_analytic_err.fits'))):
                 if not os.path.isfile(err):
                     continue
-                if fits.getheader(err).get('PSFINJ', False):
-                    os.remove(err)            # stale injected-kernel map: see docstring
+                ehdr = fits.getheader(err)
+                if ehdr.get('PSFINJ', False) or ehdr.get('PSFMETH') != hdr.get('PSFMETH'):
+                    os.remove(err)            # another kernel's map: see docstring
                 else:
                     shutil.move(err, analytic_err)
 

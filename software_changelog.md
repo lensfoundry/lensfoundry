@@ -4,6 +4,22 @@ The philosophical changes per release, newest first — the design decisions and
 mean for the satellites, not every line that changed. The git history and the GitHub
 releases carry the detail; the release-process record lives in `AGENTS.md`.
 
+## v1.2.1 (2026-12-23)
+
+**PSF kernels are centred to their sub-pixel phase.** Two independent centring defects,
+both invisible to the per-kernel peak-pixel checks (those test integer pixels, and the
+mis-centring was sub-pixel): (1) `make_psf.oversampled_to_kernel` rounded the ePSF core
+to the nearest oversampled sample, leaving up to ±0.25 px/axis of sub-pixel phase in
+model-tier kernels — the one broadened-fallback product (HST J1213+6708 f814W) sat
+0.39 px off; the kernel now samples the oversampled grid at the exact core position by
+cubic interpolation. (2) `make_psf_inject.inject_frame` rendered injected stars through
+the frame-aware `world_to_pixel`, applying the FK5→ICRS transform (~25 mas ≈ 0.5 ACS px)
+on ICRS-tagged frames while drizzlepac maps raw ra/dec — only the three mixed-RADESYS
+bands in the HST sample were affected (J1143-0144 f814W, J0217-0513 f606W/f814W; the
+science mosaics were always clean — injection chain only); stars now render at the raw
+pixel position. Satellites: no action beyond the repin; the HST satellite rebuilt the
+four affected kernels (all 303 HST kernels now ≤0.16 px).
+
 ## v1.2.0 (2026-12-22)
 
 **Native-scale production support.** The moiré investigation on the HST side concluded

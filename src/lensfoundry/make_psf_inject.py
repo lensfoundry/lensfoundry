@@ -388,7 +388,14 @@ def inject_frame(sci_path, renderer, coords):
                 if on[i]:
                     continue          # already placed on another chip
                 try:
-                    x, y = w.world_to_pixel(c)
+                    # world_to_pixel_values, NOT the frame-aware world_to_pixel: astropy
+                    # applies the FK5->ICRS frame transformation (~25 mas ~ 0.5 ACS px)
+                    # when the frame header says RADESYS=ICRS but the coordinate is FK5,
+                    # while drizzlepac maps the raw ra/dec numbers. On bands mixing FK5-
+                    # and ICRS-tagged frames (J1143-0144 f814W, J0217-0513 f606W/f814W)
+                    # the transformed render landed ~0.5 px off in the ICRS frames and
+                    # the combined kernel sat up to 0.47 px off its lattice (2026-12-22).
+                    x, y = w.world_to_pixel_values(c.ra.deg, c.dec.deg)
                 except Exception:
                     continue
                 if not (0 <= x < nx and 0 <= y < ny):

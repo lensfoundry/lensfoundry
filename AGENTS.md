@@ -279,6 +279,17 @@ outline's own convention. Same change in `make_positions`' as-observed panel (wa
 the inner boundary to the stretch top; its isophote panel already used a contour). The
 Scribbler's own proposal contour and `make_arc_masks`' dashed contour were already vector.
 
+**v1.2.1 (2026-12-23): PSF kernels centred to their sub-pixel phase.** Two fixes:
+`make_psf.oversampled_to_kernel` samples the ePSF at the exact sub-pixel core position
+by cubic interpolation (was rounded to the nearest oversampled sample — the one
+broadened-fallback product, HST J1213+6708 f814W, sat 0.39 px off), and
+`make_psf_inject.inject_frame` renders injected stars at the raw pixel position instead
+of the frame-aware `world_to_pixel` (the FK5→ICRS transform, ~25 mas ≈ 0.5 ACS px on
+ICRS-tagged frames, offset every injected star on the three mixed-RADESYS HST bands —
+J1143-0144 f814W, J0217-0513 f606W/f814W; the science mosaics were clean). The HST
+satellite rebuilt the four kernels (PR lensfoundry-hst#20); all 303 HST kernels now
+centred ≤0.16 px.
+
 ## Conventions (settled — do not reopen)
 
 - **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not

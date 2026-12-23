@@ -21,11 +21,7 @@ kernel with its true size and index where every star-built kernel biases R_e by 
 
 The empirical ePSF from the field stars is built beside it as the CHECK
 (psf_kernel_empirical.fits, `empirical_check` in the record), and SHIPS only with
---method empirical, where the band's empirical primary is deliberate (WFC3/UVIS
-F475X/F600LP on the HST route: their only model route is a nearest-pivot STDPSF proxy --
-F467M/F621M, resolvable since 2026-11-25 -- and a wrong-filter proxy is fallback-grade,
-never the shipped kernel: the WFPC2-F555W-for-F606W lesson; the proxy's verified role is
-calibration measurement, e.g. the UVIS blur widths), or if the
+--method empirical, or if the
 injection fails: isolated field stars in the full science mosaic, postage stamps, an
 oversampled effective PSF (ePSF) with photutils (DAOStarFinder -> extract_stars ->
 EPSFBuilder), point-sampled to the image scale (its samples are already pixel-integrated),
@@ -36,11 +32,11 @@ sample as a check (lens_psf_pooled.json); it writes no stamp dir.
 Model route (fallback): when a field has too few usable stars (< --min-stars), a
 diverged ePSF or wings failing the pedestal/scatter gate, or with --method model, build
 a model PSF at the deflector position via the profile's psf_models (ACS: focus-diverse
-ePSF, else STDPSF; WFPC2 F606W: the MAST PSF-database ePSF, else STDPSF; WFC3/IR and the
-gallery UVIS bands: STDPSF -- HST route) and auto-chain make_psf_inject so the canonical
-kernel is drizzle-broadened. WFC3/UVIS F475X/F600LP stay empirical by decision: their only
-model grid is the nearest-pivot proxy (F467M/F621M), fallback-grade -- never shipped as a
-band kernel; make_psf_median.py covers the star-poor ones (HST repo only). The JWST route
+ePSF, else STDPSF; WFPC2 F606W: the MAST PSF-database ePSF, else STDPSF; WFC3/IR and
+WFC3/UVIS: STDPSF, UVIS at each exposure's own focus -- HST route) and auto-chain
+make_psf_inject so the canonical kernel is drizzle-broadened. The library grids fade out ~6 px
+from the core, so lensfoundry.psf_wing then adds the wing measured on the stars of every field
+of that camera and filter (HST route). The JWST route
 injects STPSF first (make_psf_inject
 .injected_kernel) and falls back to the analytic STPSF + drop box (PSFMETH='model_stpsf')
 if the injection fails.
@@ -638,7 +634,11 @@ def oversampled_to_kernel(epsf_data, oversample, kernel_size, integrated=True):
             xs = centre[0] + idx
             kernel = map_coordinates(arr, np.meshgrid(ys, xs, indexing='ij'),
                                      order=3, mode='constant', cval=0.0)
-            kernel = np.clip(kernel, 0.0, None)
+            # Only the cubic overshoot of a non-negative (model) PSF may be clipped. A star
+            # ePSF's wing is signed noise about a small positive mean: clipping it keeps the
+            # positive half and builds a false halo (up to 15% of the flux, 2026-12-23).
+            if arr.min() >= -1e-6 * arr.max():
+                kernel = np.clip(kernel, 0.0, None)
         else:
             sub = _crop_centered(arr, kernel_size * oversample, *centre)
             kernel = block_reduce(sub, oversample, func=np.sum)
@@ -809,6 +809,89 @@ def subtract_pedestal(kernel, level=None, reference=None):
     return out, (float(ped / peak) if peak > 0 else 0.0)
 
 
+# ── Wing regularisation: no negative flux, no false halo ─────────────────────────
+WING_R0 = 5.0        # px: the star-built kernel is untouched inside this radius
+WING_SPLITS = 4      # random half-splits of the stars behind the noise estimate
+
+
+def _nonincreasing(values, weights):
+    """Weighted non-increasing isotonic fit (pool adjacent violators)."""
+    blocks = []
+    for v, w in zip(values, weights):
+        blocks.append([v, w, 1])
+        while len(blocks) > 1 and blocks[-2][0] < blocks[-1][0]:
+            b, a = blocks.pop(), blocks.pop()
+            w2 = a[1] + b[1]
+            blocks.append([(a[0] * a[1] + b[0] * b[1]) / w2, w2, a[2] + b[2]])
+    return np.concatenate([[v] * n for v, _, n in blocks])
+
+
+def wing_noise_variance(data, stars_tbl, star_size, oversample, maxiters, level=None,
+                        n_splits=WING_SPLITS):
+    """Per-pixel noise variance of the star-built kernel, from ePSFs of independent halves of
+    the star sample: Var(full) = <(A - B)^2> / 4. None with fewer than 6 stars."""
+    n = len(stars_tbl)
+    if n < 6:
+        return None
+    rng, sq = np.random.default_rng(1), []
+    for _ in range(n_splits):
+        order, halves = rng.permutation(n), []
+        for idx in (order[::2], order[1::2]):
+            try:
+                epsf = build_epsf(data, stars_tbl[np.sort(idx)], star_size, oversample, maxiters)[0]
+                halves.append(_kernel_from_epsf(np.asarray(epsf.data, float), oversample,
+                                                star_size, level=level))
+            except Exception:
+                break
+        if len(halves) == 2:
+            sq.append((halves[0] - halves[1]) ** 2 / 4)
+    return np.mean(sq, axis=0) if sq else None
+
+
+def regularise_wing(kernel, noise_var=None, r0=WING_R0):
+    """Remove star-stack noise from a kernel's wing. Returns a unit-sum, non-negative kernel.
+
+    A star-built wing is a small positive profile under larger per-pixel noise. Beyond `r0` the
+    kernel becomes profile + s(r) x (kernel - profile): the profile is the azimuthal mean made
+    non-increasing and >= 0, and s(r) = 1 - noise / measured variance about it, so real
+    structure (diffraction spikes) is kept where the stars measure it and noise is removed where
+    they do not. Annular sums are preserved. With no `noise_var` the profile alone is used.
+
+    Validated 2026-12-23 on ePSFs of independent star halves (14 fields): the squared difference
+    from the other half falls to 0.50-0.73 of the raw wing's beyond 12 px (0.50 is the limit).
+    Clipping the negatives instead leaves 0.56-0.88, and a false halo.
+    """
+    k = np.asarray(kernel, float)
+    n = k.shape[0]
+    yy, xx = np.indices(k.shape) - n // 2
+    r = np.hypot(xx, yy)
+    b = np.floor(r + 0.5).astype(int)
+    nb = b.max() + 1
+    npix = np.bincount(b.ravel(), minlength=nb)
+
+    def mean(a):
+        return np.bincount(b.ravel(), a.ravel(), nb) / npix
+
+    def to_level(a):
+        m = mean(a)
+        return a * np.where(m > 0, level / np.where(m > 0, m, 1), 0)[b]
+
+    def smooth(a):
+        return np.convolve(np.pad(np.asarray(a, float), 2, mode='edge'), np.ones(5) / 5, 'valid')
+
+    level = np.maximum(_nonincreasing(mean(k), npix), 0)
+    profile = to_level(np.interp(r, np.arange(nb), level))
+    dev = k - profile
+    keep = np.zeros(nb)
+    if noise_var is not None:
+        keep = np.clip(1 - smooth(mean(noise_var) * npix)
+                       / np.maximum(smooth(mean(dev ** 2) * npix), 1e-300), 0, 1)
+    wing = to_level(np.maximum(profile + keep[b] * dev, 0))
+    t = np.clip((r - r0) / 2, 0, 1)
+    out = np.maximum(k * (1 - t) + wing * t, 0)
+    return out / out.sum()
+
+
 # ── Empirical PSF uncertainty (bootstrap / jackknife over the star sample) ────────
 # The empirical ePSF is built from a handful of field stars (often 3-20, sometimes as few as
 # 3), which makes the kernel a point estimate with real, un-propagated uncertainty. We
@@ -832,7 +915,7 @@ def _kernel_from_epsf(epsf_data, oversample, star_size, level=None, reference=No
 
 
 def build_epsf_ensemble(data, stars_tbl, star_size, oversample, maxiters, n_boot, rng=None,
-                        level=None, reference=None):
+                        level=None, reference=None, wing=None):
     """Resample the star sample and rebuild the ePSF per draw for a PSF-uncertainty estimate.
 
     len(stars_tbl) >= JACKKNIFE_MAX_STARS: bootstrap-with-replacement, `n_boot` draws.
@@ -858,8 +941,10 @@ def build_epsf_ensemble(data, stars_tbl, star_size, oversample, maxiters, n_boot
             epsf, _, _ = build_epsf(data, stars_tbl[idx], star_size, oversample, maxiters)
             cand = np.asarray(epsf.data, dtype=float)
             if validate_epsf(cand, oversample):
-                kernels.append(_kernel_from_epsf(cand, oversample, star_size,
-                                                 level=level, reference=reference))
+                member = _kernel_from_epsf(cand, oversample, star_size,
+                                           level=level, reference=reference)
+                # the same wing treatment as the shipped kernel (`wing` = (noise_var,))
+                kernels.append(member if wing is None else regularise_wing(member, wing[0]))
         except Exception:
             continue                       # a degenerate resample is dropped, not fatal
     return kernels, method, len(kernels)
@@ -1578,10 +1663,14 @@ def main():
             if route == 'hst':
                 sky_level = sky_residual_level(data, stars_tbl, star_size)
                 k_emp, ped_emp = subtract_pedestal(k_emp, level=sky_level)
+                wing_var = wing_noise_variance(data, stars_tbl, star_size, oversample,
+                                               params['maxiters'], level=sky_level)
+                k_emp = regularise_wing(k_emp, wing_var)
             else:
+                wing_var = None
                 sky_level = 0.0
                 k_emp, ped_emp = subtract_pedestal(k_emp, reference=reference)
-            emp = dict(kernel=k_emp, epsf=cand, pedestal_frac=ped_emp, poor=poor,
+            emp = dict(kernel=k_emp, epsf=cand, wing=(wing_var,) if route == 'hst' else None, pedestal_frac=ped_emp, poor=poor,
                        sky_level=sky_level, annulus_frac=ped_frac,
                        star_stamps=[np.asarray(s.data, dtype=float) for s in stars])
         else:
@@ -1746,7 +1835,8 @@ def main():
         kernels, err_method, n_boot_valid = build_epsf_ensemble(
             data, stars_tbl, star_size, oversample, params['maxiters'], n_boot,
             level=sky_level if route == 'hst' else None,
-            reference=reference if route == 'jwst' else None)
+            reference=reference if route == 'jwst' else None,
+            wing=emp['wing'] if route == 'hst' and emp else None)
         err_source = 'stars'
     elif (route == 'hst' and do_psf_err and method_used in ('model_acs_fdpsf', 'model_wfpc2_psfdb')
           and model_ensemble):
@@ -1957,8 +2047,17 @@ def main():
         # hybrid; the pure model is kept as psf_kernel_model.fits, the blend weight as
         # psf_kernel_blend.fits, and the ePSF's bootstrap/jackknife error map as
         # psf_kernel_empirical_err.fits (make_psf_err_injected.py combines them).
-        wing_r = params.get('wing_radius')
-        for stale in ('psf_kernel_model.fits', 'psf_kernel_blend.fits', 'psf_kernel_empirical_err.fits'):
+        # A camera and filter with a calibrated pooled wing ships that instead (psf_wing): the
+        # per-field ePSF wings were no better than none against held-out stars.
+        pooled = None
+        if route == 'hst' and not a.output:
+            from lensfoundry import psf_wing
+            pooled = psf_wing.apply_to_band(sample, a.lens, filt, inst_key, a.trim_threshold)
+            if pooled:
+                print(f'  pooled wing added: {pooled["pooled_wing_frac"]:.3f} of the flux; '
+                      f'trimmed {pooled["trimmed_kernel_size"]} px')
+        wing_r = None if pooled else params.get('wing_radius')
+        for stale in () if pooled else ('psf_kernel_model.fits', 'psf_kernel_blend.fits', 'psf_kernel_empirical_err.fits'):
             if os.path.exists(os.path.join(output_dir, stale)):
                 os.remove(os.path.join(output_dir, stale))
         if emp is not None and not emp['poor'] and wing_r:
@@ -2023,7 +2122,7 @@ def main():
                     print(f'  ePSF wing uncertainty: resampling {n_stars} stars '
                           f'({"jackknife" if n_stars < JACKKNIFE_MAX_STARS else f"bootstrap x{n_boot}"}) ...')
                     ks, emeth, nvalid = build_epsf_ensemble(data, stars_tbl, star_size, oversample, params['maxiters'],
-                                                            n_boot, level=emp['sky_level'])
+                                                            n_boot, level=emp['sky_level'], wing=emp['wing'])
                     if nvalid >= 2:
                         e_full, _, emp_err_frac, _ = psf_error_map(ks, emeth, (trim_h - 1) // 2)
                         ehdr = fits.Header()

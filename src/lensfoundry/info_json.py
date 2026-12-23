@@ -62,6 +62,15 @@ def load(path):
         return {}
 
 
+def _write(path, data):
+    """Write `data` beside `path`, then swap it in: load() takes no lock, so a parallel run
+    must never see a half-written file."""
+    tmp = f'{path}.{os.getpid()}.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(data, f, indent=4)
+    os.replace(tmp, path)
+
+
 def update(path, sample, lens, key, value):
     """Merge {sample: {lens: {key: value}}} into `path`, sorted at every level. Holds an
     exclusive lock on `path`.lock for the read-modify-write, so parallel runs (4 bands at a
@@ -75,8 +84,7 @@ def update(path, sample, lens, key, value):
         lens_entry[key] = value
         sample_data[lens] = dict(sorted(lens_entry.items()))
         data[sample] = dict(sorted(sample_data.items()))
-        with open(path, 'w') as f:
-            json.dump(dict(sorted(data.items())), f, indent=4)
+        _write(path, dict(sorted(data.items())))
 
 
 def prune_lens_keys(path, sample, lens, keep):
@@ -94,8 +102,7 @@ def prune_lens_keys(path, sample, lens, keep):
         return []
     for k in dropped:
         del lens_entry[k]
-    with open(path, 'w') as f:
-        json.dump(data, f, indent=4)
+    _write(path, data)
     return dropped
 
 

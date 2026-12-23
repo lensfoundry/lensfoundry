@@ -4,6 +4,21 @@ The philosophical changes per release, newest first — the design decisions and
 mean for the satellites, not every line that changed. The git history and the GitHub
 releases carry the detail; the release-process record lives in `AGENTS.md`.
 
+## Unreleased
+
+**One measured wing per camera and filter replaces the hybrid PSF kernels.** The library models
+fade out about 6 px from the core. `lensfoundry.psf_wing` measures the missing starlight once, from
+all bright stars of a camera and filter, and adds it to every injected kernel. The hybrids' wings
+came from each field's own star stack and were mostly noise.
+
+**v1.2.1 regression.** Its clip of negative kernel pixels turned negative star-stack noise into a
+false positive halo. Star-built kernels made with v1.2.1 should be rebuilt; injected models were
+not affected.
+
+**Also:** a WFC3/UVIS focus-resolved model (needs satellite support in `psf_models`), star-check
+twins that carry the wing, and tracking JSONs written atomically, so parallel runs can no longer
+read a half-written file.
+
 ## v1.2.1 (2026-12-23)
 
 **PSF kernels are centred to their sub-pixel phase.** Two independent centring defects,

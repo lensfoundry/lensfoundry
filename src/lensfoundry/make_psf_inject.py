@@ -359,6 +359,28 @@ def build_renderers(inst_key, filt, sample, lens, sci_paths, src_dir, coord, blu
         except Exception as exc:
             print(f'    WFPC2 {db_filt} PSF-DB unavailable ({exc}); falling back to STDPSF')
 
+    if getattr(psf_models, 'has_uvis_focus_model', lambda *_: False)(inst_key, filt):
+        # focus-resolved grid: each exposure at its own measured focus, on its own chip
+        focus = psf_models.uvis_exposure_focus(sample, lens, filt)
+
+        def focus_renderer(f, chip_of_ext):
+            def r(x, y, ext):
+                grid = psf_models.uvis_focus_grid(filt, f, chip_of_ext[ext])
+                stamp, iy0, ix0 = _render_from_grid(grid, x, y, _INJECT_FLUX)
+                return blurred(np.clip(stamp, 0.0, None)), iy0, ix0, ext
+            return r
+
+        out = {}
+        for sci in sci_paths:
+            with fits.open(sci) as hdul:
+                chips = {h.header.get('EXTVER', 1): int(h.header['CCDCHIP'])
+                         for h in hdul if h.header.get('EXTNAME') == 'SCI'}
+            root = os.path.basename(sci).split('_flc')[0]
+            if root not in focus:
+                print(f'    {root}: no measured focus; using the typical one')
+            out[sci] = focus_renderer(focus.get(root), chips)
+        return out, 'inject_uvis_focus'
+
     stdpsf_filt, sub = psf_models._resolve_filter(inst_key, filt)
     if sub:
         print(f'    NOTE: no STDPSF for {inst_key} {filt}; using nearest band {stdpsf_filt}')

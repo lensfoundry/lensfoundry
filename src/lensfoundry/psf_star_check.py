@@ -511,6 +511,9 @@ def error_maps():
     cal = _load_cal()
     os.makedirs(MODEL_ERROR_DIR, exist_ok=True)
     errs = cal.setdefault('model_error', {})
+    from lensfoundry import psf_wing
+    wings = {f'{inst.replace("/", "")}_{f}': w for inst, ws in cal.get('wing', {}).items()
+             if isinstance(ws, dict) for f, w in ws.items()}
     for key, stars in sorted(load_checks(snr_min=ERR_MIN_SNR).items()):
         if schema == 'blur_sigma':
             outl = pool_outliers(cal, key)
@@ -525,11 +528,14 @@ def error_maps():
         if len(scales) != 1:
             raise SystemExit(f'{key}: star checks at mixed pixel scales {scales}; re-run the bands '
                              f'measured on a superseded grid before building the error map')
+        wing = wings.get(key)
         res, var = [], []
         for r, t, e, sc, det, used, r_fit, _sample, _lens in stars:
             C = r.shape[0]
             yy, xx = np.mgrid[:C, :C]
             rad = np.hypot(xx - C // 2, yy - C // 2)
+            if wing is not None:          # the shipped kernels carry the pooled wing
+                t = psf_wing.add_wing(t, wing) * t.sum()
             a, b, _, _ = core_fit(r, t, e, rad, r_fit)
             tot = t.sum()
             res.append(((r - b) / a - t) / tot)

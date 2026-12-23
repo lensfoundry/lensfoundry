@@ -272,7 +272,7 @@ def band(sample, lens, filt, override=None):
 
 
 def load_checks(snr_min=CAL_MIN_SNR, narrow_ok=False):
-    """{pool key: [(r, t, e, scale, det, used, r_fit, sample, lens), ...]} over every band's
+    """{pool key: [(r, t, e, scale, det, used, r_fit, sample, lens, filt), ...]} over every band's
     saved crops, point-like stars at or above snr_min. The key is err_key's: camera+filter
     under blur_sigma, the bare filter under charge_diffusion. `det` is the detector px scale
     (the blur_sigma conversion) and `used` the width the twins carried (blur sigma or charge
@@ -314,7 +314,7 @@ def load_checks(snr_min=CAL_MIN_SNR, narrow_ok=False):
                             continue
                     out.setdefault(key, []).append((z['real'][i].astype(float), z['twin'][i].astype(float),
                                                     z['err'][i].astype(float), float(z['scale']), det, used,
-                                                    float(z['r_fit']), sample, lens))
+                                                    float(z['r_fit']), sample, lens, filt))
     return out
 
 
@@ -343,7 +343,7 @@ def calibrate():
     fits_ = cal.setdefault('calibration_fit', {})
     for key, stars in sorted(load_checks().items()):
         best = []
-        for r, t, e, sc, det, used, r_fit, _sample, _lens in stars:
+        for r, t, e, sc, det, used, r_fit, sample, lens, filt in stars:
             C = r.shape[0]
             yy, xx = np.mgrid[:C, :C]
             rad = np.hypot(xx - C // 2, yy - C // 2)
@@ -394,7 +394,7 @@ def calibrate_charge_diffusion():
     cds, fits_, per_channel = {}, {}, {}
     for filt, stars in sorted(load_checks().items()):
         best = []
-        for r, t, e, sc, det, used, r_fit, _sample, _lens in stars:
+        for r, t, e, sc, det, used, r_fit, sample, lens, _band in stars:
             C = r.shape[0]
             yy, xx = np.mgrid[:C, :C]
             rad = np.hypot(xx - C // 2, yy - C // 2)
@@ -472,7 +472,7 @@ def calibrate_scale():
         inst, filt = key.split('_', 1)
         inst_key = {'ACSWFC': 'ACS/WFC', 'WFC3IR': 'WFC3/IR', 'WFC3UVIS': 'WFC3/UVIS', 'WFPC2': 'WFPC2'}[inst]
         per = []
-        for r, t, e, sc, det, used, r_fit, _sample, _lens in stars:
+        for r, t, e, sc, det, used, r_fit, sample, lens, filt in stars:
             C = r.shape[0]
             yy, xx = np.mgrid[:C, :C]
             rad = np.hypot(xx - C // 2, yy - C // 2)
@@ -530,12 +530,14 @@ def error_maps():
                              f'measured on a superseded grid before building the error map')
         wing = wings.get(key)
         res, var = [], []
-        for r, t, e, sc, det, used, r_fit, _sample, _lens in stars:
+        for r, t, e, sc, det, used, r_fit, sample, lens, filt in stars:
             C = r.shape[0]
             yy, xx = np.mgrid[:C, :C]
             rad = np.hypot(xx - C // 2, yy - C // 2)
             if wing is not None:          # the shipped kernels carry the pooled wing
-                t = psf_wing.add_wing(t, wing) * t.sum()
+                bare = psf_wing.bare_model(os.path.join(
+                    ws_path, 'data', 'psf', make_psf._lens_rel(sample, lens), filt))[0]
+                t = psf_wing.add_wing(t, wing, psf_wing.core_loss(t, bare)) * t.sum()
             a, b, _, _ = core_fit(r, t, e, rad, r_fit)
             tot = t.sum()
             res.append(((r - b) / a - t) / tot)

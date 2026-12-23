@@ -8,12 +8,16 @@ as the median over fields of (stars - injected model) in annuli, and added to ev
 
     K = model / model(r < 5 px) + wing(r),   renormalised to unit sum
 
-It replaces the hybrid kernels (each field's own ePSF beyond 12 px), whose wings were dominated by
-star-stack noise. Validated 2026-12-23 on ACS and UVIS stars of a field left out of the pool: the
-squared residual is 0.4-0.5 (5-8 px), 0.1-0.25 (8-12 px) and 0.2-0.5 (beyond) of the bare
-model's; the hybrids scored 0.7-1.0, 0.6-0.9 and 1.0-1.3.
+It is measured on the calibrated single frames, NOT on the mosaics: the drizzle weights include each
+pixel's source noise, so a bright star's core is down-weighted there and loses 20-60% of its flux,
+which inflated a wing measured relative to that core by a third to a half. A faint source has no
+such bias, so the frames give the PSF it sees.
 
-    uv run python -m lensfoundry.psf_wing --measure            # needs the mosaics and star checks
+Two samples: the bands' own field stars, and exposures of flux-standard stars from the archive
+(data/reference_files/standard_stars/<camera>_<filter>/, listed by the satellite). They agree, and the
+standards are added wherever the field stars alone do not settle the wing.
+
+    uv run python -m lensfoundry.psf_wing --measure            # needs the calibrated frames and star checks
     uv run python -m lensfoundry.psf_wing --apply [--lens L] [--filt F]
 
 --measure writes `wing` in the satellite's psf_model_calibration.json. Re-run it whenever a
@@ -26,10 +30,13 @@ import json
 import os
 import shutil
 import warnings
+from collections import defaultdict
 from multiprocessing import Pool
 
 import numpy as np
 from astropy.io import fits
+from astropy.wcs import WCS
+from scipy.ndimage import uniform_filter
 
 from lensfoundry import info_json, make_psf
 from lensfoundry import profile as mast_target_names
@@ -41,12 +48,12 @@ AREA = np.pi * (EDGES[1:] ** 2 - EDGES[:-1] ** 2)
 MID = 0.5 * (EDGES[1:] + EDGES[:-1])
 R_CORE = 5.0                        # px: the wing is in units of the flux inside this radius
 SKY = (32, 44)                      # px: the local sky annulus of a star
-MIN_SNR, MIN_SNR_SPARSE = 200, 100  # peak S/N of a star; the lower gate where fields are few
-MIN_BANDS = 5
-# A filter with too few bright stars borrows its neighbours' wings, weighted in wavelength.
-MIX = {('WFC3/UVIS', 'F475X'): {'F438W': 0.60, 'F606W': 0.40},
-       ('WFC3/UVIS', 'F600LP'): {'F606W': 0.27, 'F814W': 0.73},
-       ('WFPC2', 'F450W'): {'F606W': 1.0}, ('WFPC2', 'F814W'): {'F606W': 1.0}}
+MIN_SNR, MIN_SNR_STD = 100, 150     # peak S/N of a field star (mosaic) and of a standard (one frame)
+MIN_BANDS, MAX_ERR = 5, 0.004       # field stars suffice alone with this many fields and this error
+MAX_STARS, MAX_FRAMES = 5, 8        # per band
+DQ_BAD, DQ_CORE = 4 | 8 | 16 | 32 | 256 | 512 | 4096 | 8192, 256 | 2048 | 4096 | 8192
+WF3_SATURATED = 3300                # DN in a WFPC2 c0m, which carries no DQ
+STANDARDS = ('GRW+70', 'G191B2', 'GD71', 'GD-71', 'GD153', 'GD-153', 'P330E', 'P330-E')
 HYBRID_KEYS = ('wing_radius_px', 'wing_frac', 'wing_n_stars', 'wing_err_frac', 'model_method')
 
 
@@ -68,111 +75,228 @@ def _radius(img):
     return np.hypot(xx - (w * xx).sum() / w.sum(), yy - (w * yy).sum() / w.sum())
 
 
-def add_wing(kernel, wing):
-    """`kernel` (a bare model, any normalisation) with the pooled wing, at unit sum."""
+def add_wing(kernel, wing, core_loss=1.0):
+    """`kernel` (a bare model, any normalisation) with the pooled wing, at unit sum. `core_loss`
+    scales the wing for a star whose drizzled core was down-weighted (see `core_loss`)."""
     k = np.clip(np.asarray(kernel, float), 0, None)
     r = _radius(k)
     h = np.exp(np.interp(r, wing['radius_px'], np.log(np.maximum(wing['per_px'], 1e-6))))
-    k = k / k[r < R_CORE].sum() + h * np.clip(r - (R_CORE - 0.5), 0, 1)
+    k = k / k[r < R_CORE].sum() + core_loss * h * np.clip(r - (R_CORE - 0.5), 0, 1)
     return k / k.sum()
 
 
+def core_loss(twin, kernel):
+    """How far the drizzle weights dimmed a bright star's core: the light at 5-8 px over the core
+    light in its noiseless `twin`, relative to the band's bare `kernel` (sky weights)."""
+    f = []
+    for k in (twin, kernel):
+        k = np.clip(np.asarray(k, float), 0, None)
+        r = _radius(k)
+        f.append(k[(r >= R_CORE) & (r < 8)].mean() / k[r < R_CORE].sum())
+    return float(np.clip(f[0] / f[1], 1, 3))
+
+
 # ── Measurement ─────────────────────────────────────────────────────────────────
-def _annuli(img, r, robust):
-    """Flux in each annulus; `robust` takes the median of eight sector means, so a neighbour
-    that spoils one or two sectors does not count."""
+def _annuli(img, r, centre=None):
+    """Flux in each annulus: the plain mean, or, given a star's `centre`, the median of eight sector
+    means, so a neighbour or cosmic ray that spoils one or two sectors does not count."""
     yy, xx = np.indices(img.shape)
-    th = np.arctan2(yy - img.shape[0] // 2, xx - img.shape[1] // 2)
-    sec = ((th + np.pi) / (np.pi / 4)).astype(int) % 8
+    if centre is not None:
+        sec = ((np.arctan2(yy - centre[1], xx - centre[0]) + np.pi) / (np.pi / 4)).astype(int) % 8
     out = []
     for a, b in zip(EDGES[:-1], EDGES[1:]):
         m = (r >= a) & (r < b)
-        if not m.any():
-            out.append(0.0)
-        elif robust:
-            out.append(np.median([img[m & (sec == t)].mean() for t in range(8)]))
-        else:
-            out.append(img[m].mean())
+        out.append(np.nanmean(img[m]) if centre is None else
+                   np.nanmedian([np.nanmean(img[m & (sec == t)]) for t in range(8)]))
     return np.array(out) * AREA
 
 
+def _star(data, dq, wcs, i, j, scale, search, counts=False):
+    """(annulus light in units of the core light, concentration, peak S/N) of the star nearest
+    detector pixel (i, j), with radii in output px of `scale` arcsec; None if it cannot be used."""
+    n = 52
+    if not (n + search < i < data.shape[1] - n - search and n + search < j < data.shape[0] - n - search):
+        return None
+    z = uniform_filter(np.nan_to_num(data[j - search:j + search + 1, i - search:i + search + 1]), 3)
+    a, b = np.unravel_index(z.argmax(), z.shape)
+    j, i = j + a - search, i + b - search
+    c = np.array(data[j - n:j + n + 1, i - n:i + n + 1], float)
+    yy, xx = np.indices(c.shape) - n
+    near = np.hypot(xx, yy)
+    bad = ~np.isfinite(c)
+    if dq is not None:
+        q = dq[j - n:j + n + 1, i - n:i + n + 1].astype(int)
+        if (q[near < 2.5] & DQ_CORE).any():
+            return None
+        bad |= ((q & DQ_BAD) > 0) & (near > 2.5)
+    if bad[near < 2.5].any():
+        return None
+    v = np.where(bad, 0, np.clip(c - np.nanmedian(c), 0, None)) * (near < 4)
+    cx, cy = (v * xx).sum() / v.sum(), (v * yy).sum() / v.sum()
+    ra, dec = wcs.all_pix2world(xx + i, yy + j, 0)
+    ra0, dec0 = wcs.all_pix2world(i + cx, j + cy, 0)
+    r = np.hypot((ra - ra0) * np.cos(np.radians(dec0)), dec - dec0) * 3600 / scale
+    sky = c[(r > SKY[0]) & (r < SKY[1]) & ~bad]
+    if sky.size < 500:
+        return None
+    med = np.median(sky)
+    sd = 1.48 * np.median(abs(sky - med))
+    # a WFPC2 frame holds whole DN with a sky of about zero, so its median sky moves in steps
+    keep = sky[abs(sky - med) <= 3 * (max(sd, 1) if counts else sd)]
+    level = np.mean(keep) if counts else np.median(keep)
+    c = np.where(bad, np.nan, c - level)
+    core = np.nanmean(c[r < R_CORE]) * np.pi * R_CORE ** 2
+    light = _annuli(c, r, (n + cx, n + cy)) / core
+    if not np.isfinite(light).all() or core <= 0:
+        return None
+    return light, np.nansum(c[r < 1.5]) / np.nansum(c[r < R_CORE]), np.nanmax(c[near < 3]) / max(sd, 1e-9)
+
+
+def _model(sample, lens, filt):
+    m = np.clip(bare_model(os.path.join(ws_path, 'data', 'psf', stamp_paths.lens_rel(sample, lens),
+                                        filt))[0], 0, None)
+    r = _radius(m)
+    return _annuli(m / m[r < R_CORE].sum(), r)
+
+
+def _sci(hdul, wfpc2):
+    return [x for x in hdul if x.name == 'SCI' and x.data is not None
+            and (not wfpc2 or x.header.get('DETECTOR') == 3)]
+
+
 def _band(args):
-    """[(peak S/N, stars - model per annulus)] of one band, in units of the core flux."""
-    sample, lens, filt, stars = args
+    """(the bare model's annuli, [stars - model per star]) of one band, from its calibrated frames."""
+    sample, lens, filt, inst, scale, stars = args
     warnings.filterwarnings('ignore')
+    model, wfpc2 = _model(sample, lens, filt), inst == 'WFPC2'
     rel = os.path.join(stamp_paths.lens_rel(sample, lens), filt)
     mosaics = glob.glob(os.path.join(ws_path, 'data', 'drizzled', rel, '*sci.fits'))
-    if not mosaics:
-        return []
-    m = np.clip(bare_model(os.path.join(ws_path, 'data', 'psf', rel))[0], 0, None)
-    r = _radius(m)
-    model = _annuli(m / m[r < R_CORE].sum(), r, robust=False)
+    frames = []
+    for kind in ('c0m',) if wfpc2 else ('flc', 'flt'):
+        frames = frames or sorted(glob.glob(os.path.join(ws_path, 'data', 'calibrated', rel,
+                                                         f'*_{kind}.fits')))
+    stars = sorted([s for s in stars if not s.get('extended') and s['peak_snr'] >= MIN_SNR],
+                   key=lambda s: -s['peak_snr'])[:MAX_STARS]
+    if not mosaics or not frames or not stars:
+        return model, []
     with fits.open(sorted(mosaics, key=lambda f: '_cr_' not in os.path.basename(f))[0]) as h:
-        img = next(x for x in h if x.data is not None).data
-    out = []
-    for s in stars:
-        if s.get('extended') or s['peak_snr'] < MIN_SNR_SPARSE:
-            continue
-        i, j = int(round(s['x'])), int(round(s['y']))
-        c = np.array(img[max(j - 45, 0):j + 46, max(i - 45, 0):i + 46], float)
-        if c.shape != (91, 91) or not np.isfinite(c).all():
-            continue
-        yy, xx = np.indices(c.shape) - 45
-        sky = c[(np.hypot(xx, yy) > SKY[0]) & (np.hypot(xx, yy) < SKY[1])]
-        med = np.median(sky)
-        c = c - np.median(sky[abs(sky - med) < 3 * 1.48 * np.median(abs(sky - med))])
-        r = _radius(c)
-        out.append((s['peak_snr'], _annuli(c, r, robust=True) / c[r < R_CORE].sum() - model))
-    return out
+        ref = WCS(next(x for x in h if x.data is not None).header)
+    got = defaultdict(list)
+    for f in frames[:MAX_FRAMES]:
+        with fits.open(f) as h:
+            for x in _sci(h, wfpc2):
+                w, dq = WCS(x.header, h), None if wfpc2 else h['DQ', x.ver].data
+                for k, s in enumerate(stars):
+                    try:
+                        p = w.all_world2pix(*ref.all_pix2world(s['x'], s['y'], 0), 0, quiet=True)
+                        q = _star(x.data, dq, w, int(round(float(p[0]))), int(round(float(p[1]))),
+                                  scale, 10, wfpc2)
+                    except Exception:                   # off this chip: the SIP inverse diverges
+                        continue
+                    if q:
+                        got[k].append(q)
+    out = [(np.median([q[0] for q in v], 0), np.median([q[1] for q in v]))
+           for v in got.values() if len(v) >= 2]
+    conc = np.median([c for _, c in out]) if out else 1
+    return model, [d - model for d, c in out if abs(c / conc - 1) < 0.15]
+
+
+def _standard(args):
+    """((star, programme), light, concentration) of one standard-star exposure, or None."""
+    path, inst, scale = args
+    warnings.filterwarnings('ignore')
+    wfpc2, best = inst == 'WFPC2', None
+    with fits.open(path) as h:
+        name = str(h[0].header.get('TARGNAME', '')).upper()
+        if not name.startswith(STANDARDS):
+            return None
+        for x in _sci(h, wfpc2):
+            s = uniform_filter(np.nan_to_num(np.asarray(x.data, float)), 5)
+            e = 75 if wfpc2 else 5                      # WF3's first rows and columns are vignetted
+            s[:e] = s[-e:] = -np.inf
+            s[:, :e] = s[:, -e:] = -np.inf
+            j, i = np.unravel_index(s.argmax(), s.shape)
+            if best is None or s[j, i] > best[0]:
+                best = (s[j, i], x, int(i), int(j))
+        if best is None:
+            return None
+        _, x, i, j = best
+        if wfpc2 and x.data[max(j - 3, 0):j + 4, max(i - 3, 0):i + 4].max() > WF3_SATURATED:
+            return None
+        dq = h['DQ', x.ver].data if ('DQ', x.ver) in h else None
+        q = _star(x.data, dq, WCS(x.header, h), i, j, scale, 3, wfpc2)
+        if not q or q[2] < MIN_SNR_STD:
+            return None
+        return (name[:4], h[0].header.get('PROPOSID')), q[0], q[1]
+
+
+def _spread(d):
+    """Standard error of the median total, from the samples' median absolute deviation."""
+    t = d.sum(axis=1)
+    return 1.25 * 1.48 * np.median(abs(t - np.median(t))) / np.sqrt(len(t))
 
 
 def measure(workers=8):
     rec = info_json.load(os.path.join(ws_path, 'info', 'provenance', 'lens_psf_starcheck.json'))
-    jobs, keys = [], []
+    jobs, keys, scale = [], [], {}
     for sample, lenses in rec.items():
         for lens, bands in lenses.items():
             for filt, r in bands.items():
-                if r and r.get('stars'):
-                    jobs.append((sample, lens, filt, r['stars']))
-                    keys.append((r['instrument'], filt.split('_')[0].upper()))
+                if r:
+                    k = (r['instrument'], filt.split('_')[0].upper())
+                    scale[k] = round(r['scale'], 4)
+                    jobs.append((sample, lens, filt, k[0], scale[k], r.get('stars') or []))
+                    keys.append(k)
+    std, skeys = [], []
+    for k in sorted(scale):
+        folder = os.path.join(ws_path, 'data', 'reference_files', 'standard_stars',
+                              f'{k[0].replace("/", "-")}_{k[1]}')
+        files = sorted(glob.glob(os.path.join(folder, '*.fits')))
+        std += [(f, k[0], scale[k]) for f in files]
+        skeys += [k] * len(files)
     with Pool(workers) as p:
-        got = p.map(_band, jobs, chunksize=2)
+        a, b = p.map_async(_band, jobs, chunksize=1), p.map_async(_standard, std, chunksize=2)
+        own, got = a.get(), b.get()
     wings = {}
-    for key in sorted(set(keys)):
-        fields = [g for g, k in zip(got, keys) if k == key]
-        for gate in (MIN_SNR, MIN_SNR_SPARSE):
-            v = [[d for snr, d in g if snr >= gate] for g in fields]
-            v = [x for x in v if x]
-            if len(v) >= MIN_BANDS:
-                break
-        if not v:
+    for k in sorted(scale):
+        model = np.median([m for (m, _), q in zip(own, keys) if q == k], axis=0)
+        v = [d for (_, d), q in zip(own, keys) if q == k and d]
+        field = np.array([np.median(d, axis=0) for d in v])
+        s = [g for g, q in zip(got, skeys) if q == k and g]
+        conc = np.median([g[2] for g in s]) if s else 1
+        groups = defaultdict(list)
+        for prog, light, c in s:
+            if abs(c / conc - 1) < 0.1:
+                groups[prog].append(light - model)
+        stand = np.array([np.median(g, axis=0) for g in groups.values()])
+        alone = len(field) >= MIN_BANDS and _spread(field) < MAX_ERR
+        d = field if alone or not len(stand) else np.concatenate([field.reshape(-1, len(AREA)), stand])
+        if not len(d):
             continue
-        d = np.array([np.median(x, axis=0) for x in v])
         per_px = np.maximum(np.median(d, axis=0), 0) / AREA
-        sem = 1.25 * d.std(axis=0) / np.sqrt(len(d))
-        wings.setdefault(key[0], {})[key[1]] = dict(
-            radius_px=MID.tolist(), per_px=[float(f'{x:.4g}') for x in per_px],
-            flux=round(float((per_px * AREA).sum()), 5),
-            flux_err=round(float(np.sqrt((sem ** 2).sum())), 5) if len(d) > 1 else None,
-            n_fields=len(v), n_stars=sum(map(len, v)), min_peak_snr=gate)
-    for (inst, filt), parts in MIX.items():
-        have = wings.get(inst, {})
-        if have.get(filt, {}).get('n_fields', 0) >= MIN_BANDS or not all(p in have for p in parts):
-            continue
-        per_px = sum(w * np.array(have[p]['per_px']) for p, w in parts.items())
-        have[filt] = dict(radius_px=MID.tolist(), per_px=[float(f'{x:.4g}') for x in per_px],
-                          flux=round(float((per_px * AREA).sum()), 5), mixed_from=parts)
+        e = dict(radius_px=MID.tolist(), per_px=[float(f'{x:.4g}') for x in per_px],
+                 flux=round(float((per_px * AREA).sum()), 5),
+                 flux_err=round(float(_spread(d)), 5) if len(d) > 2 else None,
+                 source='field stars' if d is field else 'field stars + standards' if v else 'standards',
+                 n_fields=len(v), n_stars=sum(map(len, v)), n_standard_programmes=len(groups),
+                 n_standard_exposures=sum(map(len, groups.values())))
+        for name, x in (('flux_field_stars', field), ('flux_standards', stand)):
+            if len(x):
+                e[name] = round(float(np.median(x, axis=0).sum()), 5)
+        wings.setdefault(k[0], {})[k[1]] = e
     with open(psf_models.CALIBRATION_JSON) as f:
         cal = json.load(f)
     cal['wing'] = dict(_note='lensfoundry.psf_wing: light real stars have beyond the injected library '
-                             'model, per output px, in units of the flux inside 5 px', **wings)
+                             'model, measured on calibrated frames, per output px, in units of the '
+                             'flux inside 5 px', **wings)
     with open(psf_models.CALIBRATION_JSON, 'w') as f:
         json.dump(cal, f, indent=4)
     for inst in wings:
         for filt, w in wings[inst].items():
-            src = (f'{w["n_stars"]} stars in {w["n_fields"]} fields' if 'n_stars' in w
-                   else 'mixed from ' + ', '.join(f'{p} x {q}' for p, q in w['mixed_from'].items()))
-            print(f'{inst} {filt}: {100 * w["flux"]:.1f}% of the core flux ({src})')
+            print(f'{inst} {filt}: {100 * w["flux"]:.1f}% +- {100 * (w["flux_err"] or 0):.1f} of the core '
+                  f'flux ({w["source"]}; {w["n_stars"]} stars in {w["n_fields"]} fields '
+                  f'{100 * w.get("flux_field_stars", np.nan):.1f}%, {w["n_standard_exposures"]} standard '
+                  f'exposures {100 * w.get("flux_standards", np.nan):.1f}%)')
 
 
 # ── Application ─────────────────────────────────────────────────────────────────

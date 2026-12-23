@@ -8,7 +8,9 @@ releases carry the detail; the release-process record lives in `AGENTS.md`.
 
 **One measured wing per camera and filter replaces the hybrid PSF kernels.** The library models
 fade out about 6 px from the core. `lensfoundry.psf_wing` measures the missing starlight once, from
-all bright stars of a camera and filter, and adds it to every injected kernel. The hybrids' wings
+all bright stars of a camera and filter, and adds it to every injected kernel. It works on the
+calibrated frames, because drizzle weights dim a bright star's core in a mosaic, and can add archive
+exposures of standard stars where a filter has few stars of its own. The hybrids' wings
 came from each field's own star stack and were mostly noise.
 
 **v1.2.1 regression.** Its clip of negative kernel pixels turned negative star-stack noise into a

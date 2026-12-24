@@ -157,7 +157,10 @@ def band(sample, lens, filt, override=None):
         untied = fld['wcs'].deepcopy()
         untied.wcs.crval = [float(coord0.ra.deg), float(coord0.dec.deg)]
         coords = [untied.pixel_to_world(float(xi), float(yi)) for xi, yi in zip(x, y)]
-        size, kwargs = None, dict(blur_sigma_det=override)
+        # A no-CR comparison mosaic has pipeline ERR weights and no WHTMODEL card. WFC3/IR's own
+        # science mosaic is also named nocrrej, but has the science weights: go by the card.
+        comparison = fld['star_pass'] == 'nocrrej' and fld['sci_hdr'].get('WHTMODEL') != 'SKY'
+        size, kwargs = None, dict(blur_sigma_det=override, cr_masked=not comparison)
     else:
         coords = fld['wcs'].pixel_to_world(x, y)
         size = int(fld['params']['star_size']) | 1
@@ -182,6 +185,7 @@ def band(sample, lens, filt, override=None):
     if route == 'hst':
         k_sigma, _ = make_stamps.weight_to_sigma_scale(fld['sci_hdr'])
         err = k_sigma * np.sqrt(1.0 / np.clip(fld['wht'], 1e-30, None))
+        err = make_stamps.add_source_noise(err, fld['data'], fld['sci_hdr'])
         err[~np.isfinite(fld['wht']) | (fld['wht'] <= 0)] = 0.0
     else:
         err = np.nan_to_num(np.asarray(fits.getdata(fld['i2d'], 'ERR'), float), nan=0.0)

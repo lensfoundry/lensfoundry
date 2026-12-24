@@ -474,9 +474,10 @@ def grid_positions(sci_hdr, coord, size, shift=(0, 0)):
 
 
 # ── Drizzle and kernel extraction (HST route) ─────────────────────────────────────
-def run_injection_drizzle(inst_key, drizzle_input, coord):
+def run_injection_drizzle(inst_key, drizzle_input, coord, cr_masked=True):
     """Run AstroDrizzle on the injected inputs in the current working dir, onto the science
-    output grid. Returns the drizzled SCI path."""
+    output grid. Returns the drizzled SCI path. cr_masked=False clears the frames' cosmic-ray
+    flags first, as the no-CR mosaic does."""
     from drizzlepac import astrodrizzle     # lazy: HST-only dependency
     cfg = _DRIZ[inst_key]
     kw = dict(output='psf_inject', preserve=False, build=False, context=False,
@@ -484,7 +485,7 @@ def run_injection_drizzle(inst_key, drizzle_input, coord):
               driz_sep_wcs=True, driz_sep_scale=cfg['driz_sep_scale'],
               driz_sep_bits=cfg['driz_sep_bits'], driz_sep_fillval=-1,
               median=False, blot=False, driz_cr=False,
-              resetbits=cfg['resetbits'],
+              resetbits=cfg['resetbits'] if cr_masked else 4096,
               final_fillval=None, final_bits=cfg['final_bits'],
               final_wcs=True, final_scale=cfg['final_scale'],
               final_wht_type=cfg['wht_type'],
@@ -552,7 +553,20 @@ def extract_kernel(out_sci, coord, size):
     return kern, raw
 
 
-def _injected_mosaic_hst(sample, lens, filt, coords, blur_sigma_det=None, work_dir=None):
+def _restore_pipeline_err(sci_paths, calibrated_dir):
+    """Give the staged frames their pipeline ERR back where the drizzle rewrote it to sky-only
+    noise (SKYERR): the no-CR mosaic keeps the pipeline ERR weights, which narrow a bright star
+    by up to 3%, so its twins need them too."""
+    for path in sci_paths:
+        with fits.open(path, mode='update') as h:
+            for e in [x for x in h if x.name == 'ERR' and x.header.get('SKYERR')]:
+                src, = glob.glob(os.path.join(calibrated_dir, '*', os.path.basename(path)))[:1]
+                e.data = fits.getdata(src, extname='ERR', extver=e.ver)
+                del e.header['SKYERR']
+
+
+def _injected_mosaic_hst(sample, lens, filt, coords, blur_sigma_det=None, work_dir=None,
+                         cr_masked=True):
     """The model PSF injected noiselessly at every sky position in `coords` into the band's
     staged science frames and drizzled as the science was: (mosaic, the mosaic's WCS, info).
 
@@ -579,9 +593,11 @@ def _injected_mosaic_hst(sample, lens, filt, coords, blur_sigma_det=None, work_d
         renderers, method = build_renderers(inst_key, filt, sample, lens, sci_paths, src_dir,
                                             coord, blur_sigma_det=blur)
         on = np.array([inject_frame(sci, renderers[sci], list(coords)) for sci in sci_paths])
+        if not cr_masked:
+            _restore_pipeline_err(sci_paths, os.path.join(ws_path, 'data', 'calibrated', lens_rel))
         os.chdir(work_dir)
         try:
-            out_sci = run_injection_drizzle(inst_key, drizzle_input, coord)
+            out_sci = run_injection_drizzle(inst_key, drizzle_input, coord, cr_masked=cr_masked)
             mosaic = np.nan_to_num(np.asarray(fits.getdata(out_sci), float))
             owcs = WCS(fits.getheader(out_sci))     # the mosaic's own (untied) lattice
         finally:
@@ -1275,17 +1291,19 @@ def injected_kernel(sample, lens, filt, size, variant='', work_dir=None, keep_wo
 
 
 def injected_mosaic(sample, lens, filt, coords, size=None, blur_sigma_det=None, variant='',
-                    work_dir=None, charge_diffusion=None):
+                    work_dir=None, charge_diffusion=None, cr_masked=True):
     """A noiseless injected twin mosaic at every sky position in `coords`, drizzled/resampled
     as the science was: (mosaic, the mosaic's WCS, info). psf_star_check puts a twin under
     every real PSF star this way. The staging is telescope policy: the HST route stages the
     science-prepared drizzle_files and re-drizzles (coords must be on the UNTIED lattice,
     untied_science_wcs), the JWST route stages the cal frames through Image3Pipeline and
-    resamples onto the full science grid (size = the kernel side in output px, required)."""
+    resamples onto the full science grid (size = the kernel side in output px, required).
+    cr_masked=False (HST route) matches the no-CR mosaic: its pipeline ERR weights, and no
+    cosmic-ray flags (they sit on many star cores and would punch holes in the twins)."""
     route = _policy('PSF_MODEL_ROUTE', 'hst')
     if route == 'hst':
         return _injected_mosaic_hst(sample, lens, filt, coords, blur_sigma_det=blur_sigma_det,
-                                    work_dir=work_dir)
+                                    work_dir=work_dir, cr_masked=cr_masked)
     if route == 'jwst':
         if size is None:
             raise TypeError("injected_mosaic under the 'jwst' route needs `size` (the kernel "

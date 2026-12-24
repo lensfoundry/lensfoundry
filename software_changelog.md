@@ -16,6 +16,11 @@ came from each field's own star stack and were mostly noise.
 WFPC2 mosaics cannot show which sources are stars, and their cosmic-ray masks remove bright cores, so
 there the satellite supplies a list of Gaia stars and its own error maps, measured on the frames.
 
+Stars and models are measured through identical steps, on Gaia-certain stars where the satellite lists them.
+
+**Stamps no longer hold NaN.** Where no exposure has data, `make_stamps` writes 0 in the image and 1e8 in the
+noise map.
+
 **v1.2.1 regression.** Its clip of negative kernel pixels turned negative star-stack noise into a
 false positive halo. Star-built kernels made with v1.2.1 should be rebuilt; injected models were
 not affected.

@@ -1018,6 +1018,11 @@ def main():
         stamp_wcs = wht_stamp.wcs
         sci_cut_data = cut.data
         corr = a.corr_factor
+        # a pixel no exposure covers is NaN in some drizzle products: sci 0, noise at the sentinel
+        hole = ~np.isfinite(sci_cut_data) | ~np.isfinite(noise_data)
+        if hole.any():
+            print(f"  {int(hole.sum())} pixel(s) without data set to sci=0, noise={SENTINEL:g}")
+            sci_cut_data, noise_data = np.where(hole, 0.0, sci_cut_data), np.where(hole, SENTINEL, noise_data)
 
     # Optionally propagate PSF uncertainty into an effective noise map (opt-in). PyAutoLens
     # has no PSF-error input, so fold the PSF error map built by make_psf.py into the noise:

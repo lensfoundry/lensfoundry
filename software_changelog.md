@@ -13,6 +13,9 @@ calibrated frames, because drizzle weights dim a bright star's core in a mosaic,
 exposures of standard stars where a filter has few stars of its own. The hybrids' wings
 came from each field's own star stack and were mostly noise.
 
+WFPC2 mosaics cannot show which sources are stars, and their cosmic-ray masks remove bright cores, so
+there the satellite supplies a list of Gaia stars and its own error maps, measured on the frames.
+
 **v1.2.1 regression.** Its clip of negative kernel pixels turned negative star-stack noise into a
 false positive halo. Star-built kernels made with v1.2.1 should be rebuilt; injected models were
 not affected.

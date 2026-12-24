@@ -515,6 +515,9 @@ def error_maps():
     wings = {f'{inst.replace("/", "")}_{f}': w for inst, ws in cal.get('wing', {}).items()
              if isinstance(ws, dict) for f, w in ws.items()}
     for key, stars in sorted(load_checks(snr_min=ERR_MIN_SNR).items()):
+        if key in cal.get('error_maps_from_frames', {}).get('keys', ()):
+            print(f'{key}: measured on the calibrated frames by the satellite, left alone')
+            continue
         if schema == 'blur_sigma':
             outl = pool_outliers(cal, key)
             if outl:

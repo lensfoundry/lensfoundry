@@ -13,6 +13,10 @@ pixel's source noise, so a bright star's core is down-weighted there and loses 2
 which inflated a wing measured relative to that core by a third to a half. A faint source has no
 such bias, so the frames give the PSF it sees.
 
+WFPC2 mosaics cannot even show which stars to use (their cosmic-ray masks remove a star's sharp core,
+and half the sources left are compact galaxies), so its field stars come from the satellite's list of
+Gaia stars, info/overrides/wfpc2_field_stars.json.
+
 Two samples: the bands' own field stars, and exposures of flux-standard stars from the archive
 (data/reference_files/standard_stars/<camera>_<filter>/, listed by the satellite). They agree, and the
 standards are added wherever the field stars alone do not settle the wing.
@@ -164,15 +168,33 @@ def _sci(hdul, wfpc2):
             and (not wfpc2 or x.header.get('DETECTOR') == 3)]
 
 
+def _residuals(got, model):
+    """[star - model] from {star: [_star results]}: stars seen in two frames, less the odd ones out."""
+    out = [(np.median([q[0] for q in v], 0), np.median([q[1] for q in v]))
+           for v in got.values() if len(v) >= 2]
+    conc = np.median([c for _, c in out]) if out else 1
+    return [d - model for d, c in out if abs(c / conc - 1) < 0.15]
+
+
 def _band(args):
     """(the bare model's annuli, [stars - model per star]) of one band, from its calibrated frames."""
     sample, lens, filt, inst, scale, stars = args
     warnings.filterwarnings('ignore')
     model, wfpc2 = _model(sample, lens, filt), inst == 'WFPC2'
     rel = os.path.join(stamp_paths.lens_rel(sample, lens), filt)
+    got = defaultdict(list)
+    if wfpc2:
+        for k, s in enumerate(stars):
+            for name, (i, j) in s['frames'].items():
+                with fits.open(os.path.join(ws_path, 'data', 'calibrated', rel, name)) as h:
+                    for x in _sci(h, True):
+                        q = _star(x.data, None, WCS(x.header, h), i, j, scale, 1, True)
+                        if q:
+                            got[k].append(q)
+        return model, _residuals(got, model)
     mosaics = glob.glob(os.path.join(ws_path, 'data', 'drizzled', rel, '*sci.fits'))
     frames = []
-    for kind in ('c0m',) if wfpc2 else ('flc', 'flt'):
+    for kind in ('flc', 'flt'):
         frames = frames or sorted(glob.glob(os.path.join(ws_path, 'data', 'calibrated', rel,
                                                          f'*_{kind}.fits')))
     stars = sorted([s for s in stars if not s.get('extended') and s['peak_snr'] >= MIN_SNR],
@@ -181,24 +203,20 @@ def _band(args):
         return model, []
     with fits.open(sorted(mosaics, key=lambda f: '_cr_' not in os.path.basename(f))[0]) as h:
         ref = WCS(next(x for x in h if x.data is not None).header)
-    got = defaultdict(list)
     for f in frames[:MAX_FRAMES]:
         with fits.open(f) as h:
-            for x in _sci(h, wfpc2):
-                w, dq = WCS(x.header, h), None if wfpc2 else h['DQ', x.ver].data
+            for x in _sci(h, False):
+                w, dq = WCS(x.header, h), h['DQ', x.ver].data
                 for k, s in enumerate(stars):
                     try:
                         p = w.all_world2pix(*ref.all_pix2world(s['x'], s['y'], 0), 0, quiet=True)
                         q = _star(x.data, dq, w, int(round(float(p[0]))), int(round(float(p[1]))),
-                                  scale, 10, wfpc2)
+                                  scale, 10)
                     except Exception:                   # off this chip: the SIP inverse diverges
                         continue
                     if q:
                         got[k].append(q)
-    out = [(np.median([q[0] for q in v], 0), np.median([q[1] for q in v]))
-           for v in got.values() if len(v) >= 2]
-    conc = np.median([c for _, c in out]) if out else 1
-    return model, [d - model for d, c in out if abs(c / conc - 1) < 0.15]
+    return model, _residuals(got, model)
 
 
 def _standard(args):
@@ -239,13 +257,17 @@ def _spread(d):
 def measure(workers=8):
     rec = info_json.load(os.path.join(ws_path, 'info', 'provenance', 'lens_psf_starcheck.json'))
     jobs, keys, scale = [], [], {}
+    listed = info_json.load(os.path.join(ws_path, 'info', 'overrides', 'wfpc2_field_stars.json'))
     for sample, lenses in rec.items():
         for lens, bands in lenses.items():
             for filt, r in bands.items():
                 if r:
                     k = (r['instrument'], filt.split('_')[0].upper())
                     scale[k] = round(r['scale'], 4)
-                    jobs.append((sample, lens, filt, k[0], scale[k], r.get('stars') or []))
+                    stars = r.get('stars') or []
+                    if k[0] == 'WFPC2':
+                        stars = list(listed.get(sample, {}).get(lens, {}).get(filt, {}).values())
+                    jobs.append((sample, lens, filt, k[0], scale[k], stars))
                     keys.append(k)
     std, skeys = [], []
     for k in sorted(scale):

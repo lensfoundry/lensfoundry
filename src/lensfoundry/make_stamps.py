@@ -520,6 +520,9 @@ def write_stamp(data, stamp_wcs, header, output_path):
     """Write stamp data to a single-extension FITS file with an updated WCS."""
     output_hdr = header.copy()
     output_hdr.update(stamp_wcs.to_header())
+    # AstroDrizzle records the full local path of its header rules; ship only the file name
+    if 'RULEFILE' in output_hdr:
+        output_hdr['RULEFILE'] = os.path.basename(str(output_hdr['RULEFILE']))
 
     fits.PrimaryHDU(data=data, header=output_hdr).writeto(output_path, overwrite=True)
     print(f"  wrote {output_path}  shape={data.shape}")

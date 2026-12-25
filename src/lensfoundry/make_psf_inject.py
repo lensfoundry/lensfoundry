@@ -47,6 +47,7 @@ HST usage:
 import argparse
 import glob
 import os
+import re
 import shutil
 import time
 
@@ -1000,6 +1001,30 @@ def run_injection(lens, filt, sample=None, drizzle_pass='auto', trim_threshold=1
 
 
 # ── JWST route: cal-frame staging through Image3Pipeline ──────────────────────────
+_crds_pinned = None     # the context use_science_crds set, so a later band can replace it
+
+
+def use_science_crds(rec):
+    """Pin CRDS to the context the science mosaic was made with (its lens_products record).
+    tweakreg's parameters come from CRDS, so a newer context can align the injected frames
+    differently from the science (SPT2147-50 F444W, jwst_1623 for jwst_1584: a frame shift of
+    4.3 mas for 15.8, and up to 2% of the peak in other bands' kernels). A CRDS_CONTEXT set by the user wins.
+    Returns the context in use, or None when neither gives one."""
+    global _crds_pinned
+    current, science = os.environ.get('CRDS_CONTEXT'), str(rec.get('crds_context') or '')
+    if current and current != _crds_pinned:
+        if current != science:
+            print(f'  WARNING: CRDS_CONTEXT={current} is set, but the science mosaic used {science or "an unrecorded one"}')
+        return current
+    if not re.fullmatch(r'jwst_\d+\.pmap', science):
+        os.environ.pop('CRDS_CONTEXT', None)
+        _crds_pinned = None
+        print('  WARNING: no CRDS context recorded for the science mosaic; using the current default')
+        return None
+    os.environ['CRDS_CONTEXT'] = _crds_pinned = science
+    return science
+
+
 def science_grid(sample, lens, filt, variant=''):
     """The science mosaic's record, cal files and output grid. Returns a dict."""
     import reduce_nircam     # lazy: the JWST satellite's frame staging
@@ -1162,6 +1187,7 @@ def _injected_mosaic_jwst(sample, lens, filt, coords, size, variant='', work_dir
     import reduce_nircam
     reduce_nircam.setup_crds()
     g = science_grid(sample, lens, filt, variant)
+    use_science_crds(g['rec'])
     work_dir = work_dir or os.path.join(ws_path, 'data', 'psf', sample, lens, filt, '_twins_work')
     try:
         pipe, library, _ = aligned_library(g, filt, work_dir, f'{lens.replace("+", "p")}_{filt}_twins'.lower())
@@ -1194,6 +1220,7 @@ def injected_kernel(sample, lens, filt, size, variant='', work_dir=None, keep_wo
     t0 = time.time()
     reduce_nircam.setup_crds()
     g = science_grid(sample, lens, filt, variant)
+    crds_context = use_science_crds(g['rec'])
     w, scale, n = g['wcs'], g['scale'], g['n']
     deflector = getattr(mast_target_names, 'deflector_coord')
     target = deflector(lens, sample) or g['coord']
@@ -1276,7 +1303,7 @@ def injected_kernel(sample, lens, filt, size, variant='', work_dir=None, keep_wo
     dx, dy = centroid_com(kernel[h - 3:h + 4, h - 3:h + 4])
     fw = np.array([f for f in fwhms if f is not None]) * scale
     info = dict(n_frames=len(frames), n_injected=n_inj, n_stars=len(crops), n_passes=n_passes, star_spacing_px=sp,
-                frames=frames, tweakreg=g['tweakreg'],
+                frames=frames, tweakreg=g['tweakreg'], crds_context=crds_context,
                 lens_star_ra=round(lens_star.ra.deg, 8), lens_star_dec=round(lens_star.dec.deg, 8),
                 star_fwhm_arcsec=[round(float(fw.min()), 4), round(float(np.median(fw)), 4), round(float(fw.max()), 4)],
                 centroid_offset_mas=[round((dx - 3) * scale * 1e3, 2), round((dy - 3) * scale * 1e3, 2)],

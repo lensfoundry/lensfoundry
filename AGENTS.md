@@ -289,6 +289,13 @@ J1143-0144 f814W, J0217-0513 f606W/f814W; the science mosaics were clean). The H
 satellite rebuilt the four kernels (PR lensfoundry-hst#20); all 303 HST kernels now
 centred ≤0.16 px.
 
+**v1.3.0 (2026-12-25): one PSF wing per camera and filter, sky-only weights, CRDS pinned.** `psf_wing` replaces the
+star-stack hybrids (HST route). `make_stamps` adds the source noise to mosaics marked `WHTMODEL='SKY'`.
+`make_psf_inject.use_science_crds` pins CRDS to the context of the band's science mosaic (`lens_products.json`), so the
+injected frames are aligned as the science was; a `CRDS_CONTEXT` set by the user wins, with a warning when it differs.
+Checked on 14 JWST bands covering all six filters: `psf.fits` is bit-identical to the shipped kernels. JWST star-built kernels
+(checks only) keep signed noise in their wings: the wing clean-up runs on the HST route only.
+
 ## Conventions (settled — do not reopen)
 
 - **2026-11-30 decisions**: core v1.0.0 gets EVERYTHING (all the union merges, not

@@ -47,6 +47,7 @@ HST usage:
 import argparse
 import glob
 import os
+import re
 import shutil
 import time
 
@@ -359,6 +360,28 @@ def build_renderers(inst_key, filt, sample, lens, sci_paths, src_dir, coord, blu
         except Exception as exc:
             print(f'    WFPC2 {db_filt} PSF-DB unavailable ({exc}); falling back to STDPSF')
 
+    if getattr(psf_models, 'has_uvis_focus_model', lambda *_: False)(inst_key, filt):
+        # focus-resolved grid: each exposure at its own measured focus, on its own chip
+        focus = psf_models.uvis_exposure_focus(sample, lens, filt)
+
+        def focus_renderer(f, chip_of_ext):
+            def r(x, y, ext):
+                grid = psf_models.uvis_focus_grid(filt, f, chip_of_ext[ext])
+                stamp, iy0, ix0 = _render_from_grid(grid, x, y, _INJECT_FLUX)
+                return blurred(np.clip(stamp, 0.0, None)), iy0, ix0, ext
+            return r
+
+        out = {}
+        for sci in sci_paths:
+            with fits.open(sci) as hdul:
+                chips = {h.header.get('EXTVER', 1): int(h.header['CCDCHIP'])
+                         for h in hdul if h.header.get('EXTNAME') == 'SCI'}
+            root = os.path.basename(sci).split('_flc')[0]
+            if root not in focus:
+                print(f'    {root}: no measured focus; using the typical one')
+            out[sci] = focus_renderer(focus.get(root), chips)
+        return out, 'inject_uvis_focus'
+
     stdpsf_filt, sub = psf_models._resolve_filter(inst_key, filt)
     if sub:
         print(f'    NOTE: no STDPSF for {inst_key} {filt}; using nearest band {stdpsf_filt}')
@@ -452,9 +475,10 @@ def grid_positions(sci_hdr, coord, size, shift=(0, 0)):
 
 
 # ── Drizzle and kernel extraction (HST route) ─────────────────────────────────────
-def run_injection_drizzle(inst_key, drizzle_input, coord):
+def run_injection_drizzle(inst_key, drizzle_input, coord, cr_masked=True):
     """Run AstroDrizzle on the injected inputs in the current working dir, onto the science
-    output grid. Returns the drizzled SCI path."""
+    output grid. Returns the drizzled SCI path. cr_masked=False clears the frames' cosmic-ray
+    flags first, as the no-CR mosaic does."""
     from drizzlepac import astrodrizzle     # lazy: HST-only dependency
     cfg = _DRIZ[inst_key]
     kw = dict(output='psf_inject', preserve=False, build=False, context=False,
@@ -462,7 +486,7 @@ def run_injection_drizzle(inst_key, drizzle_input, coord):
               driz_sep_wcs=True, driz_sep_scale=cfg['driz_sep_scale'],
               driz_sep_bits=cfg['driz_sep_bits'], driz_sep_fillval=-1,
               median=False, blot=False, driz_cr=False,
-              resetbits=cfg['resetbits'],
+              resetbits=cfg['resetbits'] if cr_masked else 4096,
               final_fillval=None, final_bits=cfg['final_bits'],
               final_wcs=True, final_scale=cfg['final_scale'],
               final_wht_type=cfg['wht_type'],
@@ -530,7 +554,20 @@ def extract_kernel(out_sci, coord, size):
     return kern, raw
 
 
-def _injected_mosaic_hst(sample, lens, filt, coords, blur_sigma_det=None, work_dir=None):
+def _restore_pipeline_err(sci_paths, calibrated_dir):
+    """Give the staged frames their pipeline ERR back where the drizzle rewrote it to sky-only
+    noise (SKYERR): the no-CR mosaic keeps the pipeline ERR weights, which narrow a bright star
+    by up to 3%, so its twins need them too."""
+    for path in sci_paths:
+        with fits.open(path, mode='update') as h:
+            for e in [x for x in h if x.name == 'ERR' and x.header.get('SKYERR')]:
+                src, = glob.glob(os.path.join(calibrated_dir, '*', os.path.basename(path)))[:1]
+                e.data = fits.getdata(src, extname='ERR', extver=e.ver)
+                del e.header['SKYERR']
+
+
+def _injected_mosaic_hst(sample, lens, filt, coords, blur_sigma_det=None, work_dir=None,
+                         cr_masked=True):
     """The model PSF injected noiselessly at every sky position in `coords` into the band's
     staged science frames and drizzled as the science was: (mosaic, the mosaic's WCS, info).
 
@@ -557,9 +594,11 @@ def _injected_mosaic_hst(sample, lens, filt, coords, blur_sigma_det=None, work_d
         renderers, method = build_renderers(inst_key, filt, sample, lens, sci_paths, src_dir,
                                             coord, blur_sigma_det=blur)
         on = np.array([inject_frame(sci, renderers[sci], list(coords)) for sci in sci_paths])
+        if not cr_masked:
+            _restore_pipeline_err(sci_paths, os.path.join(ws_path, 'data', 'calibrated', lens_rel))
         os.chdir(work_dir)
         try:
-            out_sci = run_injection_drizzle(inst_key, drizzle_input, coord)
+            out_sci = run_injection_drizzle(inst_key, drizzle_input, coord, cr_masked=cr_masked)
             mosaic = np.nan_to_num(np.asarray(fits.getdata(out_sci), float))
             owcs = WCS(fits.getheader(out_sci))     # the mosaic's own (untied) lattice
         finally:
@@ -596,7 +635,10 @@ def _promote(psf_dir, stamps_dir):
     it. The injected kernel has no uncertainty estimate of its own yet, so after promotion
     there is deliberately no canonical psf_kernel_err.fits -- not a wrong one.
 
-    Only a map WITHOUT `PSFINJ=True` is analytic. One carrying it was written by
+    Only a map WITHOUT `PSFINJ=True` whose `PSFMETH` is the analytic kernel's own is analytic.
+    A STDPSF build writes no map, so the canonical name can still hold an earlier EMPIRICAL
+    kernel's; moving that shipped star-built maps beside analytic kernels (4 bands, found
+    2026-12-22). One carrying `PSFINJ` was written by
     make_psf_err_injected.py for a previous injected kernel (STDPSF builds write no error
     map of their own, so on a rebuild that stale map is what sits under the canonical
     name); it describes neither kernel, so it is removed, not moved -- moving it once
@@ -623,8 +665,9 @@ def _promote(psf_dir, stamps_dir):
                      os.path.join(stamps_dir, f'psf_analytic_err.fits'))):
                 if not os.path.isfile(err):
                     continue
-                if fits.getheader(err).get('PSFINJ', False):
-                    os.remove(err)            # stale injected-kernel map: see docstring
+                ehdr = fits.getheader(err)
+                if ehdr.get('PSFINJ', False) or ehdr.get('PSFMETH') != hdr.get('PSFMETH'):
+                    os.remove(err)            # another kernel's map: see docstring
                 else:
                     shutil.move(err, analytic_err)
 
@@ -958,6 +1001,30 @@ def run_injection(lens, filt, sample=None, drizzle_pass='auto', trim_threshold=1
 
 
 # ── JWST route: cal-frame staging through Image3Pipeline ──────────────────────────
+_crds_pinned = None     # the context use_science_crds set, so a later band can replace it
+
+
+def use_science_crds(rec):
+    """Pin CRDS to the context the science mosaic was made with (its lens_products record).
+    tweakreg's parameters come from CRDS, so a newer context can align the injected frames
+    differently from the science (SPT2147-50 F444W, jwst_1623 for jwst_1584: a frame shift of
+    4.3 mas for 15.8, and up to 2% of the peak in other bands' kernels). A CRDS_CONTEXT set by the user wins.
+    Returns the context in use, or None when neither gives one."""
+    global _crds_pinned
+    current, science = os.environ.get('CRDS_CONTEXT'), str(rec.get('crds_context') or '')
+    if current and current != _crds_pinned:
+        if current != science:
+            print(f'  WARNING: CRDS_CONTEXT={current} is set, but the science mosaic used {science or "an unrecorded one"}')
+        return current
+    if not re.fullmatch(r'jwst_\d+\.pmap', science):
+        os.environ.pop('CRDS_CONTEXT', None)
+        _crds_pinned = None
+        print('  WARNING: no CRDS context recorded for the science mosaic; using the current default')
+        return None
+    os.environ['CRDS_CONTEXT'] = _crds_pinned = science
+    return science
+
+
 def science_grid(sample, lens, filt, variant=''):
     """The science mosaic's record, cal files and output grid. Returns a dict."""
     import reduce_nircam     # lazy: the JWST satellite's frame staging
@@ -1120,6 +1187,7 @@ def _injected_mosaic_jwst(sample, lens, filt, coords, size, variant='', work_dir
     import reduce_nircam
     reduce_nircam.setup_crds()
     g = science_grid(sample, lens, filt, variant)
+    use_science_crds(g['rec'])
     work_dir = work_dir or os.path.join(ws_path, 'data', 'psf', sample, lens, filt, '_twins_work')
     try:
         pipe, library, _ = aligned_library(g, filt, work_dir, f'{lens.replace("+", "p")}_{filt}_twins'.lower())
@@ -1152,6 +1220,7 @@ def injected_kernel(sample, lens, filt, size, variant='', work_dir=None, keep_wo
     t0 = time.time()
     reduce_nircam.setup_crds()
     g = science_grid(sample, lens, filt, variant)
+    crds_context = use_science_crds(g['rec'])
     w, scale, n = g['wcs'], g['scale'], g['n']
     deflector = getattr(mast_target_names, 'deflector_coord')
     target = deflector(lens, sample) or g['coord']
@@ -1234,7 +1303,7 @@ def injected_kernel(sample, lens, filt, size, variant='', work_dir=None, keep_wo
     dx, dy = centroid_com(kernel[h - 3:h + 4, h - 3:h + 4])
     fw = np.array([f for f in fwhms if f is not None]) * scale
     info = dict(n_frames=len(frames), n_injected=n_inj, n_stars=len(crops), n_passes=n_passes, star_spacing_px=sp,
-                frames=frames, tweakreg=g['tweakreg'],
+                frames=frames, tweakreg=g['tweakreg'], crds_context=crds_context,
                 lens_star_ra=round(lens_star.ra.deg, 8), lens_star_dec=round(lens_star.dec.deg, 8),
                 star_fwhm_arcsec=[round(float(fw.min()), 4), round(float(np.median(fw)), 4), round(float(fw.max()), 4)],
                 centroid_offset_mas=[round((dx - 3) * scale * 1e3, 2), round((dy - 3) * scale * 1e3, 2)],
@@ -1249,17 +1318,19 @@ def injected_kernel(sample, lens, filt, size, variant='', work_dir=None, keep_wo
 
 
 def injected_mosaic(sample, lens, filt, coords, size=None, blur_sigma_det=None, variant='',
-                    work_dir=None, charge_diffusion=None):
+                    work_dir=None, charge_diffusion=None, cr_masked=True):
     """A noiseless injected twin mosaic at every sky position in `coords`, drizzled/resampled
     as the science was: (mosaic, the mosaic's WCS, info). psf_star_check puts a twin under
     every real PSF star this way. The staging is telescope policy: the HST route stages the
     science-prepared drizzle_files and re-drizzles (coords must be on the UNTIED lattice,
     untied_science_wcs), the JWST route stages the cal frames through Image3Pipeline and
-    resamples onto the full science grid (size = the kernel side in output px, required)."""
+    resamples onto the full science grid (size = the kernel side in output px, required).
+    cr_masked=False (HST route) matches the no-CR mosaic: its pipeline ERR weights, and no
+    cosmic-ray flags (they sit on many star cores and would punch holes in the twins)."""
     route = _policy('PSF_MODEL_ROUTE', 'hst')
     if route == 'hst':
         return _injected_mosaic_hst(sample, lens, filt, coords, blur_sigma_det=blur_sigma_det,
-                                    work_dir=work_dir)
+                                    work_dir=work_dir, cr_masked=cr_masked)
     if route == 'jwst':
         if size is None:
             raise TypeError("injected_mosaic under the 'jwst' route needs `size` (the kernel "

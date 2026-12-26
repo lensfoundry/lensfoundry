@@ -60,7 +60,7 @@ satellite venvs):
   re-cut.
 - `make_psf` (union, 2026-11-30): the HST skeleton with the JWST pieces behind the seam —
   the i2d field source (reuses `STAMP_SOURCE`), `PSF_MODEL_ROUTE` ('hst' default: analytic
-  model tier + injection chain + hybrid kernel; 'jwst': inject-STPSF first, analytic-drop-box
+  model tier + injection chain + the pooled wing of `psf_wing`; 'jwst': inject-STPSF first, analytic-drop-box
   fallback, model_vs_stars+phase error quadrature), star pooling (`pooled_field`, `--pool`),
   the model-referenced pedestal beside the HST sky-residual one, and the instrument/gate
   tables as profile data (`PSF_INSTR`/`PSF_BASE`/`PSF_SATLEVEL`/`PSF_GATE_FWHM_ARCSEC`/
@@ -145,8 +145,7 @@ unit parity, HST end-to-end parity 2026-11-30), and `psf_models` (the
 shared geometry/blur utilities single-homed; the model tier stays per-satellite and is
 reached as `profile.psf_models` — profile.use() binds it next to stamp_paths).
 
-PSF-stack scope note: the HST-only PSF scripts (`make_psf_median`, `psf_hybrid_veto`,
-`make_psf_err_injected`, `psf_model_error`, `psf_model_error_injected`) are NOT in the
+PSF-stack scope note: the HST-only PSF scripts (`make_psf_err_injected`, `psf_model_error`, `psf_model_error_injected`) are NOT in the
 core scope (the 2026-11-30 list) — they stay in the HST repo and import the core's
 modules.
 
@@ -289,6 +288,13 @@ ICRS-tagged frames, offset every injected star on the three mixed-RADESYS HST ba
 J1143-0144 f814W, J0217-0513 f606W/f814W; the science mosaics were clean). The HST
 satellite rebuilt the four kernels (PR lensfoundry-hst#20); all 303 HST kernels now
 centred ≤0.16 px.
+
+**v1.3.0 (2026-12-26): one PSF wing per camera and filter, sky-only weights, CRDS pinned.** `psf_wing` replaces the
+star-stack hybrids (HST route). `make_stamps` adds the source noise to mosaics marked `WHTMODEL='SKY'`.
+`make_psf_inject.use_science_crds` pins CRDS to the context of the band's science mosaic (`lens_products.json`), so the
+injected frames are aligned as the science was; a `CRDS_CONTEXT` set by the user wins, with a warning when it differs.
+Checked on 14 JWST bands covering all six filters: `psf.fits` is bit-identical to the shipped kernels. JWST star-built kernels
+(checks only) keep signed noise in their wings: the wing clean-up runs on the HST route only.
 
 ## Conventions (settled — do not reopen)
 

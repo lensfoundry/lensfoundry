@@ -229,6 +229,19 @@ def noise_map_via_weight_map_from(weight_map, scale=1.0):
     return noise_map
 
 
+def add_source_noise(noise_map, sci, sci_hdr):
+    """Put the source's Poisson noise into a noise map whose weights leave it out.
+
+    A mosaic drizzled with sky-only weights (header WHTMODEL='SKY', HST data v4) has WHT = the
+    inverse of the sky variance, and carries POISSK, the ratio of source to sky variance per unit
+    of SCI: sigma^2 = sigma_sky^2 (1 + POISSK max(SCI, 0)). Any other mosaic is returned
+    unchanged: its weights already hold the source noise. The 1e8 sentinel is kept."""
+    if str(sci_hdr.get('WHTMODEL', '')).strip() != 'SKY':
+        return noise_map
+    out = noise_map * np.sqrt(1.0 + sci_hdr['POISSK'] * np.clip(np.nan_to_num(sci), 0.0, None))
+    return np.where(noise_map >= SENTINEL, noise_map, out)
+
+
 def weight_uniformity(wht):
     """STScI rule-of-thumb diagnostic: RMS/median of the positive weight-map pixels over
     a region. Values above ~0.2 mean the pixfrac is too small for the dither pattern
@@ -507,6 +520,9 @@ def write_stamp(data, stamp_wcs, header, output_path):
     """Write stamp data to a single-extension FITS file with an updated WCS."""
     output_hdr = header.copy()
     output_hdr.update(stamp_wcs.to_header())
+    # AstroDrizzle records the full local path of its header rules; ship only the file name
+    if 'RULEFILE' in output_hdr:
+        output_hdr['RULEFILE'] = os.path.basename(str(output_hdr['RULEFILE']))
 
     fits.PrimaryHDU(data=data, header=output_hdr).writeto(output_path, overwrite=True)
     print(f"  wrote {output_path}  shape={data.shape}")
@@ -999,7 +1015,7 @@ def main():
         # the noise ~2.1x (block-sum 0.46). Both need a re-drizzle, not a scale factor.
         if sci_hdr.get('INSTRUME', '').strip() == 'WFPC2':
             model = str(sci_hdr.get('IVMMODEL', '')).strip()
-            if model == 'SCI/gain+floor^2':
+            if model in ('SCI/gain+floor^2', 'sky/gain+floor^2'):
                 print(f"  WFPC2 noise model: {model} (calibrated; block-sum 0.90-1.09)")
             else:
                 print("  WARNING: this WFPC2 product predates the noise-model fix "
@@ -1014,10 +1030,16 @@ def main():
                  'none': '(no entry)'}[corr_src])
         noise_data = noise_map_via_weight_map_from(wht_stamp.data.astype(np.float64),
                                                    scale=units_k * a.corr_factor)
+        noise_data = add_source_noise(noise_data, cut.data, sci_hdr)
         wu = weight_uniformity(wht_stamp.data)
         stamp_wcs = wht_stamp.wcs
         sci_cut_data = cut.data
         corr = a.corr_factor
+        # a pixel no exposure covers is NaN in some drizzle products: sci 0, noise at the sentinel
+        hole = ~np.isfinite(sci_cut_data) | ~np.isfinite(noise_data)
+        if hole.any():
+            print(f"  {int(hole.sum())} pixel(s) without data set to sci=0, noise={SENTINEL:g}")
+            sci_cut_data, noise_data = np.where(hole, 0.0, sci_cut_data), np.where(hole, SENTINEL, noise_data)
 
     # Optionally propagate PSF uncertainty into an effective noise map (opt-in). PyAutoLens
     # has no PSF-error input, so fold the PSF error map built by make_psf.py into the noise:
@@ -1151,11 +1173,11 @@ def main():
         hdr['DRZPASS'] = (drizzle_pass, 'drizzle pass the stamp was cut from')
 
     sci_out = os.path.join(output_dir, stamp_paths.stamp_name(prefix, 'sci', variant))
-    write_stamp(cut.data, cut.wcs, sci_hdr, sci_out)
+    write_stamp(sci_cut_data, cut.wcs, sci_hdr, sci_out)
     write_stamp(noise_data, stamp_wcs, noise_hdr,
                 os.path.join(output_dir, stamp_paths.stamp_name(prefix, 'noise', variant)))
 
-    plot_stamps(cut.data, noise_data,
+    plot_stamps(sci_cut_data, noise_data,
                 os.path.join(output_dir, stamp_paths.stamp_png_name(prefix, variant)),
                 title=f"{a.lens}  {filt}  [{drizzle_pass}]  ({a.size:g}\" stamp, "
                       f"recentred {offset:.2f}\" from catalogue)")

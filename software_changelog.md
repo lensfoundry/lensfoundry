@@ -4,7 +4,7 @@ The philosophical changes per release, newest first — the design decisions and
 mean for the satellites, not every line that changed. The git history and the GitHub
 releases carry the detail; the release-process record lives in `AGENTS.md`.
 
-## v1.3.0 (2026-12-25)
+## v1.3.0 (2026-12-26)
 
 **One measured wing per camera and filter replaces the hybrid PSF kernels.** The library models
 fade out about 6 px from the core. `lensfoundry.psf_wing` measures the missing starlight once, from
